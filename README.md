@@ -4,10 +4,13 @@ This repository contains the baseline code for simulating the dynamics of nitrog
 
 ## Organization
 
-- `core/`:  Contains the simulation code and some utility modules.
-  - `models.py`: Core module implementing the dynamics simulation.
-  - `plot_funcs.py`: Module defining plotting functions for visualization.
+- `core/`: The simulation package.
+  - `models/`: One module per model — `magaletti` (Model 1), `duarte` (Model 2, anisotropic hyperfine), `doherty` (Model 3, isotropic hyperfine), and `nohf` (the bare 7-level NV shared by Models 2 & 3). Each defines the Hamiltonian, Lindblad operators and `mesolve` driver.
+  - `protocols/`: Measurement protocols — `odmr`, `coherence` (Ramsey / spin echo), and `readout`.
+  - `plot_funcs/`: Plotting helpers split by theme — `levels`, `populations`, `spectra`, `signals`, `theme`.
+  - `constants.toml` / `constants.py`: Centralized physical constants (TOML source + loader), replacing the previously hardcoded values.
   - `utils.py`: Utility functions for data handling and processing.
+- `examples/`: A thin engine (`protocol_runs`) that runs each protocol sweep, caches results as `.npy` under `examples/RawData/`, and renders figures into `examples/Figures/`. The `Tutorial - *.ipynb` notebooks call this engine.
 - `original_ref_notebooks/`: Contains reference Jupyter notebooks from the original implementation.
   - `NV_Model_Scipy.ipynb`: Notebook solving the NV center dynamics simulation using rate equations with SciPy (implementated by Prof. Dr. Sérgio Ricardo Muniz).
   - `NV_sims_qutip_proto.ipynb`: Prototyping (used to change some parameters and different regimes during development) notebook for solving the NV center dynamics using QuTiP (Quantum Toolbox in Python). This is the latest implementation and used in some of the final results.
@@ -15,7 +18,31 @@ This repository contains the baseline code for simulating the dynamics of nitrog
   - `plots.ipynb`: Notebook containing various plots generated from the simulation results, used for refining the visual of the plots and also have some SNR plots.
 - `Tutorial - *.ipynb`: Tutorial notebooks that guides users through the simulation process, explaining how to set up and run simulations in different situations, * defines what situation is being simulated.
 
-For now the repository don't have the data we have used and trying to run `plots.ipynb` will not work, unless you run NV_sim_qutip.ipynb fully and use the different values for Rabi frequency in it to generate the data and save it before running `plots.ipynb`, the values need are stated in the name of the files being called in the plots notebook. We are working on adding the data and more documentation to make it easier to use.
+## Data
+
+The pre-computed simulation data is **published on Zenodo**, not in this repository (the raw
+arrays are large). The Zenodo archive contains:
+
+- `examples/RawData/` — the per-protocol result caches (`.npy`) the tutorials load;
+- `ArraysColab/` — the large Monte-Carlo / hyperfine result arrays used by `plots.ipynb`.
+
+To run the tutorials without re-simulating, download the archive and extract `examples/RawData/`
+back into this repository (preserving the `example_<name>/<name>.npy` layout). The notebooks then
+load the caches directly. Each `Tutorial - *.ipynb` has a `RECOMPUTE` flag at the top: with
+`RECOMPUTE = False` (default) it loads a cache if present and otherwise recomputes that result;
+set `RECOMPUTE = True` to force recomputation, or run `examples/_generate_caches.py` to regenerate
+everything. Some sweeps (notably the Ramsey field/Rabi grid and the photoluminescence-vs-field
+scan) are computationally demanding. Notebooks resolve the repository root automatically, so they
+run from any working directory.
+
+The original reference notebook `plots.ipynb` is kept as a development artifact and is *not* wired
+to the cache system: running it requires first running `NV_sims_qutip.ipynb` fully with the various
+Rabi-frequency values to generate the data files it expects (the required values are encoded in the
+file names it loads).
+
+## AI Use Disclaimer
+
+Parts of this repository — in particular the reorganization of `core/` into a package, the `examples/` engine, and portions of the tutorial notebooks and documentation — were developed with the assistance of AI coding tools (Anthropic's Claude / Claude Code). All physics, models, and results were authored, reviewed, and validated by the author against the reference implementations and the master's dissertation cited below.
 
 ## Additional Information
 
