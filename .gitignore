@@ -13,8 +13,10 @@ __pycache__/
 # OS noise
 .DS_Store
 
-# Large data — published on Zenodo, not GitHub (kept locally; see README "Data")
-examples/RawData/
+# Large data — published on Zenodo, not GitHub (download + drop into examples/RawData/
+# to plot without recomputing; see README "Data"). Keep the dir via .gitkeep.
+examples/RawData/*
+!examples/RawData/.gitkeep
 ArraysColab/
 Figs/
 Figs-Dissert/
