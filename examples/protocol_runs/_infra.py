@@ -34,7 +34,6 @@ SUBSPACE_INDICES = {
 }
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PRES_FIG_DIR = REPO_ROOT / "Presentations" / "2026-06-19-first-group-meeting" / "figures"
 EX_FIG_DIR = REPO_ROOT / "examples" / "Figures"
 RAW_DIR = REPO_ROOT / "examples" / "RawData"
 
@@ -74,32 +73,29 @@ def run_or_load(dataset_name: str, compute_fn: Callable[[], dict], recompute: bo
 
 
 def save_figure(fig, name: str) -> None:
-    """Save a figure into both the presentation figures/ and examples/Figures/."""
-    for directory in (PRES_FIG_DIR, EX_FIG_DIR):
-        directory.mkdir(parents=True, exist_ok=True)
-        path = directory / name
-        fig.savefig(path, dpi=150, bbox_inches="tight")
-        print(f"saved figure -> {path}")
+    """Save a figure into examples/Figures/."""
+    EX_FIG_DIR.mkdir(parents=True, exist_ok=True)
+    path = EX_FIG_DIR / name
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    print(f"saved figure -> {path}")
 
 
 def save_both_themes(build, name: str):
     """Render ``build()`` (returns a Figure) under BOTH themes and save each as
-    ``<stem>_dark_theme<ext>`` and ``<stem>_light_theme<ext>`` (in both figure dirs). Returns
+    ``<stem>_dark_theme<ext>`` and ``<stem>_light_theme<ext>`` (in examples/Figures/). Returns
     the dark figure for inline display; closes the light one. Same curve hues, tuned per theme."""
     stem, ext = os.path.splitext(name)
+    EX_FIG_DIR.mkdir(parents=True, exist_ok=True)
     figs = {}
     for theme, setter in (("light", pf.use_light_theme), ("dark", pf.use_dark_theme)):
         setter()
         fig = build()
-        for figdir in (PRES_FIG_DIR, EX_FIG_DIR):
-            figdir.mkdir(parents=True, exist_ok=True)
-            fig.savefig(figdir / f"{stem}_{theme}_theme{ext}", dpi=150,
-                        bbox_inches="tight", facecolor=fig.get_facecolor())
+        fig.savefig(EX_FIG_DIR / f"{stem}_{theme}_theme{ext}", dpi=150,
+                    bbox_inches="tight", facecolor=fig.get_facecolor())
         figs[theme] = fig
     pf.use_dark_theme(True)  # restore default theme
     plt.close(figs["light"])
-    print(f"saved {stem}_dark_theme{ext} + {stem}_light_theme{ext} "
-          f"(presentation figures/ + examples/Figures/)")
+    print(f"saved {stem}_dark_theme{ext} + {stem}_light_theme{ext} (examples/Figures/)")
     return figs["dark"]
 
 

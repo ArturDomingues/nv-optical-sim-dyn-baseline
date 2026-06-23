@@ -13,6 +13,7 @@ dependencies = [
     "numpy",
     "scipy",
     "matplotlib",
+    "cycler",
     "jupyterlab",
     "jupyter-client",
     "tqdm",
@@ -23,11 +24,17 @@ dependencies = [
     "filelock",
 ]
 
+[project.optional-dependencies]
+optimize = ["torch"]  # SNR torch_finite_diff optimizer (method="torch"); coordinate ascent needs no torch
+
 [tool.hatch.build.targets.wheel]
 packages = ["core"]
 
 [tool.ruff.lint.per-file-ignores]
 "*.ipynb" = ["F403"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [dependency-groups]
 dev = ["pytest>=9.1.0", "ruff>=0.15.17"]

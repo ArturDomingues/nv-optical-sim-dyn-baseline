@@ -9,6 +9,7 @@ importing this package applies the dark theme. Split into ``theme`` (colors/rcPa
 
 from .theme import (  # theme import first -> applies the dark theme on import
     BASE_COLORS,
+    place_legend,
     theme_colors,
     theme_tune,
     use_dark_theme,
@@ -33,6 +34,7 @@ __all__ = [
     "plot_odmr",
     "plot_photoluminescence",
     "plot_pl_vs_b",
+    "place_legend",
     "plot_popul",
     "plot_popul_comp",
     "plot_ramsey",

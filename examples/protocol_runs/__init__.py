@@ -24,3 +24,4 @@ microseconds (us); magnetic field in Gauss (G); orientation angles in radians (v
 from ._infra import *
 from .compute import *
 from .plots import *
+from .tables import *

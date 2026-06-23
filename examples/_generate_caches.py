@@ -56,6 +56,7 @@ def main() -> None:
 
     _do("odmr", lambda: E.compute_odmr(ALL_MODELS, n_points=6))
     _do("odmr_pulsed", lambda: E.compute_odmr(["no-HF"], n_points=6, pulsed=True))
+    _do("odmr_contrast", lambda: E.compute_odmr_contrast(ALL_MODELS, n_points=6))
 
     _do("ramsey", lambda: E.compute_ramsey(ALL_MODELS, np.linspace(0.05, 5.0, 6)))
 
@@ -69,9 +70,10 @@ def main() -> None:
     # extra completions (smoke sizes; notebooks use full params on RECOMPUTE=True)
     _do("populations_rates", lambda: E.compute_populations_rates(
         "no-HF", k_indices=[0, 2], t_prepare=2.0, t_wait=0.5, mw_time=1.0, t_readout=2.0))
-    for _w in ("magaletti", "hirose"):
-        _do(f"pl_traces_{_w}", lambda w=_w: E.compute_pl_traces(
-            np.linspace(0.5, 4.0, 3), weighting=w, laser_time=3.0))
+    for _i in ("ms0", "ms-1"):
+        for _w in ("magaletti", "hirose"):
+            _do(f"pl_traces_{_w}_{_i}", lambda w=_w, i=_i: E.compute_pl_traces(
+                np.linspace(0.5, 4.0, 3), init_label=i, weighting=w, laser_time=3.0))
 
     # ODMR vs B (no-HF only, sparse) + Rabi variants
     for _b in (0.0, 100.0, 500.0, 1000.0):
@@ -88,6 +90,13 @@ def main() -> None:
         for _b in (0.0, 100.0, 510.0, 1020.0):
             _do(f"ramsey_{_tag}_b{int(_b)}",
                 lambda b=_b, o=_om: E.compute_ramsey(
+                    ["no-HF"], np.linspace(0.05, 5.0, 6), field=b, rabi=o))
+
+    # Spin echo vs B and Rabi (no-HF, sparse)
+    for _tag, _om in (("piT2", np.pi / t2), ("2piT2", 2 * np.pi / t2), ("10piT2", 10 * np.pi / t2)):
+        for _b in (0.0, 90.0, 506.0, 1025.0):
+            _do(f"spin_echo_{_tag}_b{int(_b)}",
+                lambda b=_b, o=_om: E.compute_spin_echo(
                     ["no-HF"], np.linspace(0.05, 5.0, 6), field=b, rabi=o))
 
     # K_S-vs-population overlay (Populations tutorial)

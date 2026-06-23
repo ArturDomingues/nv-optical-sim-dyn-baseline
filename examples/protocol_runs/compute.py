@@ -210,6 +210,10 @@ def compute_pl_preparations(model_label: str = "no-HF", field: float = 100.0,
     field_vec = B0(field, 0.0, 0.0)
     pump = P.odmr_pump_rate
 
+    # bright/dark readout references (masters contrast()) for contrast-normalizing the traces
+    s0, s1, _, _ = P.readout_contrast(model, initial_state(has_hf), pl_operator, field,
+                                      pump, pump, rabi)
+
     labels = [r"$|0\rangle$", r"$\frac{|0\rangle+|1\rangle}{\sqrt{2}}$", r"$|1\rangle$"]
     gs_states = [N1, (N1 + N2 + NC + NC.dag()) / 2, N2]  # ms0, superposition, ms-1
     if has_hf:
@@ -234,7 +238,8 @@ def compute_pl_preparations(model_label: str = "no-HF", field: float = 100.0,
             ti = tf
         prepared[lbl] = np.real(qt.expect(pl_operator, res.states))  # last (readout) segment
     return {"times": np.asarray(times), "labels": labels, "pure": pure, "prepared": prepared,
-            "field": field, "rabi": rabi, "model": model_label}
+            "field": field, "rabi": rabi, "model": model_label,
+            "s0": float(np.real(s0)), "s1": float(np.real(s1))}
 
 
 def compute_odmr(model_labels: list[str], field: float = P.odmr_field, n_points: int = 10,
@@ -258,6 +263,36 @@ def compute_odmr(model_labels: list[str], field: float = P.odmr_field, n_points:
         spectra[label] = np.real(np.asarray(pl_signal))
     return {"mw_frequencies": mw_frequencies, "field": field, "rabi": om_r,
             "spectra": spectra, "pulsed": pulsed}
+
+
+def compute_odmr_contrast(model_labels: list[str], field: float = P.odmr_field,
+                          n_points: int = 10, duration: float = 10.0,
+                          pulsed: bool = False, rabi: float | None = None) -> dict:
+    """ODMR spectra plus the bright/dark readout references ``s0``/``s1`` per model, so the
+    spectra can be contrast-normalized as ``max_reg((flur - s1)/(s0 - s1))`` (masters
+    plots.ipynb:5177-5318). Returns the same payload as :func:`compute_odmr` with extra
+    ``s0``/``s1`` dicts keyed by model label."""
+    om_r = P.odmr_rabi if rabi is None else rabi
+    mw_frequencies = P.odmr_frequency_sweep(field, n_points=n_points)
+    field_vec = B0(field, 0.0, 0.0)
+    spectra, s0s, s1s = {}, {}, {}
+    for label in model_labels:
+        model, has_hf = MODELS[label]
+        exp_ops = measurement_operators(has_hf)
+        state = initial_state(has_hf)
+        pl_operator = exp_ops[3] + exp_ops[4] + exp_ops[5]
+        s0, s1, _, _ = P.readout_contrast(model, state, pl_operator, field,
+                                          P.odmr_pump_rate, P.odmr_pump_rate, om_r)
+        if pulsed:
+            _, pl_signal, *_ = P.pulsed_odmr(10.0, 1.0, 6.0, mw_frequencies, model, state,
+                                             exp_ops, b=field_vec, om_r=om_r)
+        else:
+            _, pl_signal, *_ = P.cw_odmr(duration, mw_frequencies, model, state, exp_ops,
+                                         b=field_vec, om_r=om_r)
+        spectra[label] = np.real(np.asarray(pl_signal))
+        s0s[label], s1s[label] = float(np.real(s0)), float(np.real(s1))
+    return {"mw_frequencies": mw_frequencies, "field": field, "rabi": om_r,
+            "spectra": spectra, "pulsed": pulsed, "s0": s0s, "s1": s1s}
 
 
 def compute_ramsey(model_labels: list[str], free_times: np.ndarray, field: float = 0.0,
@@ -322,42 +357,58 @@ def compute_pl_vs_b(model_labels: list[str], fields: np.ndarray | None = None,
 
 def compute_snr(readtimes: np.ndarray | None = None, readout_pumps: np.ndarray | None = None,
                 rabis: np.ndarray | None = None, init_pumps: np.ndarray | None = None,
-                field: float = 100.0, rabi0: float = 15.8, init_pump: float = 2.0) -> dict:
+                field: float = 100.0, rabi0: float = 15.8, init_pump: float = 2.0,
+                method: str = "coordinate", max_iters: int = 8, tol: float = 1e-3) -> dict:
     """Iteratively optimize the readout SNR ``(s0-s1)/sqrt((s0+s1)/2)`` over readtime, readout
-    pump, Rabi, and init pump. FULL masters grids by default."""
+    pump, Rabi, and init pump until convergence (or ``max_iters``).
+
+    ``method="coordinate"`` cycles 1-D grid argmax over each parameter (re-checking the others
+    each cycle); ``method="torch"`` runs Adam on finite-difference gradients (needs the optional
+    ``torch`` dependency). After optimizing, a 1-D display sweep is taken for each parameter with
+    the others held at the optimum. FULL masters grids by default.
+    """
+    from .optimize import coordinate_ascent, torch_finite_diff
+
     model = dynamics_no
     state = initial_state(False)
     pl_operator = N4 + N5 + N6
 
-    def snr_at(readtime, w_read, rabi, w_init):
-        s0, s1, _, _ = P.readout_contrast(model, state, pl_operator, field, w_init, w_read,
-                                          rabi, readtime=readtime)
+    def snr_at(readtime, readout_pump, rabi, init_pump):
+        s0, s1, _, _ = P.readout_contrast(model, state, pl_operator, field, init_pump,
+                                          readout_pump, rabi, readtime=readtime)
         denom = np.sqrt(0.5 * (s0 + s1))
         return float(np.real((s0 - s1) / denom)) if denom > 0 else 0.0
 
-    readtimes = np.linspace(0.5, 4.0, 35) if readtimes is None else readtimes
-    readout_pumps = np.linspace(0.5, 5.5, 50) if readout_pumps is None else readout_pumps
-    rabis = np.linspace(4.0, 22.0, 100) if rabis is None else rabis
-    init_pumps = np.linspace(0.5, 5.5, 50) if init_pumps is None else init_pumps
+    readtimes = np.linspace(0.5, 4.0, 35) if readtimes is None else np.asarray(readtimes)
+    readout_pumps = np.linspace(0.5, 5.5, 50) if readout_pumps is None else np.asarray(readout_pumps)
+    rabis = np.linspace(4.0, 22.0, 100) if rabis is None else np.asarray(rabis)
+    init_pumps = np.linspace(0.5, 5.5, 50) if init_pumps is None else np.asarray(init_pumps)
+    grids = {"readtime": readtimes, "readout_pump": readout_pumps,
+             "rabi": rabis, "init_pump": init_pumps}
+    x0 = {"readtime": float(np.median(readtimes)), "readout_pump": init_pump,
+          "rabi": rabi0, "init_pump": init_pump}
 
-    snr_rt = np.array([snr_at(t, init_pump, rabi0, init_pump)
-                       for t in tqdm(readtimes, desc="SNR: readtime")])
-    t_opt = float(readtimes[np.argmax(snr_rt)])
-    snr_wr = np.array([snr_at(t_opt, w, rabi0, init_pump)
-                       for w in tqdm(readout_pumps, desc="SNR: readout pump")])
-    wr_opt = float(readout_pumps[np.argmax(snr_wr)])
-    snr_om = np.array([snr_at(t_opt, wr_opt, om, init_pump)
-                       for om in tqdm(rabis, desc="SNR: Rabi")])
-    om_opt = float(rabis[np.argmax(snr_om)])
-    snr_wi = np.array([snr_at(t_opt, wr_opt, om_opt, w)
-                       for w in tqdm(init_pumps, desc="SNR: init pump")])
-    wi_opt = float(init_pumps[np.argmax(snr_wi)])
+    if method == "torch":
+        bounds = {n: (float(g.min()), float(g.max())) for n, g in grids.items()}
+        opt_res = torch_finite_diff(snr_at, x0, bounds, max_iters=max_iters, tol=tol)
+    else:
+        opt_res = coordinate_ascent(snr_at, grids, x0, max_iters=max_iters, tol=tol)
+    opt = opt_res["optimum"]
+
+    # 1-D display sweeps with the other parameters fixed at the optimum
+    def sweep(name, values):
+        fixed = {k: v for k, v in opt.items() if k != name}
+        return np.array([snr_at(**{**fixed, name: float(v)})
+                         for v in tqdm(values, desc=f"SNR sweep: {name}")])
+
     return {
-        "readtimes": np.asarray(readtimes), "snr_readtime": snr_rt,
-        "readout_pumps": np.asarray(readout_pumps), "snr_readout": snr_wr,
-        "rabis": np.asarray(rabis), "snr_rabi": snr_om,
-        "init_pumps": np.asarray(init_pumps), "snr_init": snr_wi,
-        "optimum": {"readtime": t_opt, "readout_pump": wr_opt, "rabi": om_opt, "init_pump": wi_opt},
+        "readtimes": readtimes, "snr_readtime": sweep("readtime", readtimes),
+        "readout_pumps": readout_pumps, "snr_readout": sweep("readout_pump", readout_pumps),
+        "rabis": rabis, "snr_rabi": sweep("rabi", rabis),
+        "init_pumps": init_pumps, "snr_init": sweep("init_pump", init_pumps),
+        "optimum": opt, "history": opt_res["history"],
+        "converged": opt_res["converged"], "iterations": opt_res["iterations"],
+        "method": method,
     }
 
 
@@ -401,13 +452,14 @@ def compute_benchmark(model_labels: list[str] | None = None, runs: int = 8, repe
 
 def compute_spin_echo(model_labels: list[str], echo_times: np.ndarray | None = None,
                       field: float = 0.0, t_prepare: float = 10.0, t_wait: float = 1.0,
-                      t_readout: float = 6.0) -> dict:
-    """Hahn echo: contrast-normalized signal vs total echo time, per model."""
+                      t_readout: float = 6.0, rabi: float | None = None) -> dict:
+    """Hahn echo: contrast-normalized signal vs total echo time, per model. ``rabi`` overrides the
+    Rabi frequency (pi/T2, 2pi/T2, 10pi/T2 variants), matching the Ramsey multi-Rabi sweeps."""
     if echo_times is None:
         echo_times = np.linspace(0.05, 5.0, 40)
     drive = P.D_GS - P.MU_E * field
     field_vec = B0(field, 0.0, 0.0)
-    rabi = P.default_rabi
+    rabi = P.default_rabi if rabi is None else rabi
     signals = {}
     for label in model_labels:
         model, has_hf = MODELS[label]
@@ -420,7 +472,8 @@ def compute_spin_echo(model_labels: list[str], echo_times: np.ndarray | None = N
                                              state, exp_ops, field_vec, rabi,
                                              P.default_pump_rate, drive)
         signals[label] = np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1))
-    return {"echo_times": np.asarray(echo_times), "field": field, "signals": signals}
+    return {"echo_times": np.asarray(echo_times), "field": field, "rabi": rabi,
+            "signals": signals}
 
 
 def compute_transition_rate_comparison(field: float = 150.0, n_points: int = 15,

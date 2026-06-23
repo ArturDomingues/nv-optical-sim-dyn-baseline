@@ -4,9 +4,15 @@ light theme. Importing the package applies the dark theme; toggle with use_dark_
 use_light_theme().
 """
 
+from __future__ import annotations
+
+from typing import Any
+
 import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 from cycler import cycler
+from matplotlib.axes import Axes
+from matplotlib.legend import Legend
 
 _DARK_BG = "#15172B"  # very dark navy (matches the presentation)
 _LIGHT_INK = "#1A1C2E"  # near-black navy ink for the light theme
@@ -44,6 +50,19 @@ def _tune(hex_color: str, amount: float) -> tuple[float, float, float]:
 
 def _tuned_cycle(amount: float):
     return cycler(color=[_tune(c, amount) for c in BASE_COLORS])
+
+
+def place_legend(ax: Axes, ncol: int = 1, fontsize: int = 14,
+                 frameon: bool = True, **kwargs: Any) -> Legend | None:
+    """Apply the dissertation legend convention: anchored just outside the axes at the
+    upper-right (``bbox_to_anchor=(1.05, 1), loc="upper left"``). ``ncol`` widens dense
+    legends (multi-curve plots use 2). Returns ``None`` when the axes has no labeled artists.
+    """
+    handles, _ = ax.get_legend_handles_labels()
+    if not handles:
+        return None
+    return ax.legend(bbox_to_anchor=(1.05, 1), loc="upper left", ncol=ncol,
+                     fontsize=fontsize, frameon=frameon, **kwargs)
 
 
 def theme_colors() -> list:

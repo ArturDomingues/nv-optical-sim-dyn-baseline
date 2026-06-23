@@ -4,6 +4,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import scipy as scp
 
+from .theme import place_legend
+
 
 def plot_fft(t, y, ax=None, label=None, unit="MHz"):
     """
@@ -78,7 +80,7 @@ def fit_plot_data(func, x_data, y_data, param_names, guess, ax=None, label=None,
         ax.set_ylabel(ylabel, fontsize=20)
     if title:
         ax.set_title(title, fontsize=20)
-    ax.legend(fontsize=14)
+    place_legend(ax)
     return ax, fitted
 
 
