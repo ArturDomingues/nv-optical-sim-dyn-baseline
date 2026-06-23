@@ -9,11 +9,11 @@ from ._base import *  # noqa: F403
 
 def H_no(b, om_r):
     """
-    Calculates the Hamiltonian for a given magnetic field and Rabi frequeNCy.
+    Calculates the Hamiltonian for a given magnetic field and Rabi frequency.
 
     Parameters:
     b (np.array): Magnetic field vector B0(B_amp,phi_B,theta_B).
-    om_r (float): Rabi frequeNCy.
+    om_r (float): Rabi frequency.
 
     Returns:
     list: A list containing the Hamiltonian Qobj terms.
@@ -37,7 +37,7 @@ def H_no(b, om_r):
 
 def L_no(w_p, k_index=K_IND, K_S=K_S):
     """
-    Returns the Lindblad operators of the system, iNCluding optical transitions based on the given k_index.
+    Returns the Lindblad operators of the system, including optical transitions based on the given k_index.
 
     Parameters:
     - w_p (float): Laser pump rate.
@@ -111,7 +111,7 @@ def dynamics_no(
     i=0,
 ):
     """
-    Perform dynamics simulation based on the given parameters, iNCluding optical transition rates index.
+    Perform dynamics simulation based on the given parameters, including optical transition rates index.
     Where, when using k_index=2 -> K_S[k_index]=[62.7,12.97,80.0,3.45,1.08], and the full K_S list is:
         K_S=[[66.0,0.0,57.0,1.0,0.7],
              [77.0,0.0,30.0,3.3,0.0],
@@ -120,13 +120,13 @@ def dynamics_no(
              [67.4,9.9,96.6,4.83,1.055]]
     Parameters:
     - dt (float): Time step for the calculations.
-    - init_state: INITial state for the simulation.
+    - init_state: Initial state for the simulation.
     - b (np.array, optional): Magnetic field vector. Defaults to B0(B_amp,phi_B,theta_B).
-    - om (float, optional): Angular frequeNCy of the system. Defaults to OMEGA.
-    - om_r (float, optional): Angular frequeNCy for MW-ON evolution. Defaults to OM_R.
-    - w_p (float, optional): FrequeNCy for laser-ON evolution. Defaults to W_P.
+    - om (float, optional): Angular frequency of the system. Defaults to OMEGA.
+    - om_r (float, optional): Angular frequency for MW-ON evolution. Defaults to OM_R.
+    - w_p (float, optional): Frequency for laser-ON evolution. Defaults to W_P.
     - k_index=k_index (int, optional): Index for the optical transition rates. Defaults to K_IND.
-    - ti (float, optional): INITial time for the simulation. Defaults to 0.0.
+    - ti (float, optional): Initial time for the simulation. Defaults to 0.0.
     - mode (str, optional): Mode of the simulation. Can be "Free", "MW", "Laser", or "Laser-MW". Defaults to "Free".
     - progress_bar (str, optional): Progress bar option. Can be "ON" or "OFF". Defaults to "ON".
     - i (int, optional): Iteration number. Defaults to 0.

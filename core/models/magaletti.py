@@ -10,7 +10,7 @@ from ._base import *  # noqa: F403
 def H_mg(om_r):
     """Returns the Hamiltonian of the system based on whether the MW is on or off
     Parameters:
-        om_r (float) - Rabi frequeNCy
+        om_r (float) - Rabi frequency
 
     Returns:
         Ham_0 (list) - list of the Hamiltonian terms and their time dependeNCe
@@ -95,7 +95,7 @@ def dynamics_mg(
     i=0,
 ):
     """
-    Perform dynamics_mg simulation based on the given parameters, iNCluding optical transition rates index.
+    Perform dynamics_mg simulation based on the given parameters, including optical transition rates index.
     Where, when using k_index=2 -> K_S[k_index]=[62.7,12.97,80.0,3.45,1.08], and the full K_S list is:
         K_S=[[66.0,0.0,57.0,1.0,0.7],
              [77.0,0.0,30.0,3.3,0.0],
@@ -104,12 +104,12 @@ def dynamics_mg(
              [67.4,9.9,96.6,4.83,1.055]]
     Parameters:
     - dt (float): Time step for the calculations.
-    - init_state: INITial state for the simulation.
-    - om (float, optional): Angular frequeNCy of the system. Defaults to OMEGA.
-    - om_r (float, optional): Angular frequeNCy for MW-ON evolution. Defaults to OM_R.
-    - w_p (float, optional): FrequeNCy for laser-ON evolution. Defaults to W_P.
+    - init_state: Initial state for the simulation.
+    - om (float, optional): Angular frequency of the system. Defaults to OMEGA.
+    - om_r (float, optional): Angular frequency for MW-ON evolution. Defaults to OM_R.
+    - w_p (float, optional): Frequency for laser-ON evolution. Defaults to W_P.
     - k_index=k_index (int, optional): Index for the optical transition rates. Defaults to K_IND.
-    - ti (float, optional): INITial time for the simulation. Defaults to 0.0.
+    - ti (float, optional): Initial time for the simulation. Defaults to 0.0.
     - mode (str, optional): Mode of the simulation. Can be "Free", "MW", "Laser", or "Laser-MW". Defaults to "Free".
     - progress_bar (str, optional): Progress bar option. Can be "ON" or "OFF". Defaults to "ON".
     - i (int, optional): Iteration number. Defaults to 0.
@@ -181,10 +181,10 @@ def dynamics_mg(
 def H_mg_hf(om_r, A_GS=A_GS, A_ES=A_ES):
     """Returns the Hamiltonian of the system based on whether the MW is on or off
     Parameters:
-        om_r (float) - Rabi frequeNCy
+        om_r (float) - Rabi frequency
 
     Returns:
-        Ham_0 (list) - list of the Hamiltonian terms and their time dependeNCe
+        Ham_0 (list) - list of the Hamiltonian terms and their time dependence
     """
     Ham_0 = [
         [(0.5 * om_r * (GROUND[1] * GROUND[2].dag())) & ID_N15, "exp(1j*w*t)"],  # type: ignore
@@ -289,7 +289,7 @@ def dynamics_mg_hf(
 ):
     """
     Simulate the dynamics of a quantum system under hyperfine interaction using the Hamiltonian and collapse operators.
-    iNCluding optical transition rates index.
+    including optical transition rates index.
     Where, when using k_index=2 -> K_S[k_index]=[62.7,12.97,80.0,3.45,1.08], and the full K_S list is:
         K_S=[[66.0,0.0,57.0,1.0,0.7],
              [77.0,0.0,30.0,3.3,0.0],
@@ -298,12 +298,12 @@ def dynamics_mg_hf(
              [67.4,9.9,96.6,4.83,1.055]]
     Parameters:
     - dt (float): Total simulation time.
-    - init_state (qutip.Qobj): INITial quantum state of the system.
-    - om_r (float, optional): Rabi frequeNCy for microwave interactions. Defaults to OM_R.
-    - om (float, optional): Angular frequeNCy of the system. Defaults to OMEGA.
-    - w_p (float, optional): Laser frequeNCy. Defaults to W_P.
+    - init_state (qutip.Qobj): Initial quantum state of the system.
+    - om_r (float, optional): Rabi frequency for microwave interactions. Defaults to OM_R.
+    - om (float, optional): Angular frequency of the system. Defaults to OMEGA.
+    - w_p (float, optional): Laser frequency. Defaults to W_P.
     - k_index(int, optional): Index for the optical transition rates. Defaults to K_IND.
-    - ti (float, optional): INITial time of the simulation. Defaults to 0.0.
+    - ti (float, optional): Initial time of the simulation. Defaults to 0.0.
     - mode (str, optional): Simulation mode. Can be "Free", "MW", "Laser", or "Laser-MW". Defaults to "Free".
     - progress_bar (str, optional): Option to display a progress bar. Can be "ON" or "OFF". Defaults to "ON".
     - i (int, optional): Counter for the progress bar. Defaults to 0.

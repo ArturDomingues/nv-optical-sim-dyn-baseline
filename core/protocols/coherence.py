@@ -12,6 +12,7 @@ from ._defaults import default_drive, default_pump_rate, default_rabi, ramsey_pu
 
 
 # --------------------------------------------------------------------------- #
+# Not in Dissertation, but I have done the simulation, just didn't had time to analyse and include
 # Ramsey: laser -> free -> pi/2 -> free(t) -> pi/2 -> laser readout
 # --------------------------------------------------------------------------- #
 def ramsey(
@@ -79,6 +80,7 @@ def ramsey_sweep(t_prepare, t_wait, free_times, t_readout, model, init_state, ex
 
 
 # --------------------------------------------------------------------------- #
+# Not in Dissertation, new thing I asked the AI to add, but was planned and written, just organized
 # Spin echo: laser -> free -> pi/2 -> free(t/2) -> pi -> free(t/2) -> pi/2 -> readout
 # --------------------------------------------------------------------------- #
 def spin_echo(

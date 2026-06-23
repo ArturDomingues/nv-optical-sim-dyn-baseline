@@ -1,6 +1,6 @@
 """Shared NV state vectors, spin operators and module-level constants for the model family.
 
-Every per-model module (`magaletti`, `nv7`, `duarte`, `doherty`, `control`) pulls these in via
+Every per-model module (`magaletti`, `nohf`, `duarte`, `doherty`) pulls these in via
 ``from ._base import *``. Physical constants live in ``constants.toml`` and are re-exported here.
 """
 # ruff: noqa: F403
