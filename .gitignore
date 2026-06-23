@@ -1,1 +1,21 @@
+# Python bytecode / caches
+__pycache__/
 */__pycache__
+*.py[cod]
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/
+
+# Environments
+.venv/
+
+# OS noise
+.DS_Store
+
+# Large data — published on Zenodo, not GitHub (kept locally; see README "Data")
+examples/RawData/
+ArraysColab/
+Figs/
+Figs-Dissert/
+Tables/
