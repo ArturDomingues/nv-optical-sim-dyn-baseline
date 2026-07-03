@@ -9,6 +9,7 @@ centers", arXiv:2011.12039 (2021). https://arxiv.org/abs/2011.12039
 import numpy as np
 import qutip as qt
 
+from ..constants import PHI_H
 from ._base import *  # noqa: F403
 
 

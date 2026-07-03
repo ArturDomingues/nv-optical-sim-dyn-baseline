@@ -151,16 +151,19 @@ def test_decay_time_guess_envelope():
     assert 1.0 < tau < 3.5
 
 
-def test_plot_ramsey_hyperfine_reports_b():
+def test_plot_ramsey_hyperfine_reports_fringe():
     from core.constants import MU_E
     t = np.linspace(0.05, 8.0, 300)
-    f0 = 0.5  # MHz fringe -> B = f0 / MU_E
+    f0 = 0.5  # MHz observable fringe
     signal = np.exp(-t / 3.0) * np.cos(2 * np.pi * f0 * t) + 0.1
     _, fitted = pf.plot_ramsey(t, signal, field=f0 / MU_E, rabi=15.0,
                                has_hyperfine=True, ax=plt.subplots()[1])
     assert fitted is not None
-    assert {"B_fit", "f_res", "om", "tau"} <= set(fitted)
-    assert abs(fitted["f_res"][0] - f0) < 0.1
+    assert {"f_fringe", "detuning", "B_fixed_drive", "om", "tau"} <= set(fitted)
+    assert abs(fitted["f_fringe"][0] - f0) < 0.1
+    # detuning (constant units) = 2*pi * observable fringe; B (fixed drive) = detuning / MU_E
+    assert abs(fitted["detuning"][0] - 2 * np.pi * fitted["f_fringe"][0]) < 1e-9
+    assert abs(fitted["B_fixed_drive"][0] - fitted["detuning"][0] / MU_E) < 1e-9
     plt.close("all")
 
 
@@ -244,16 +247,27 @@ def test_plot_spin_echo_best_fits():
 
 
 def test_ramsey_field_sweep_inference():
-    zero = _ramsey_synth(0.0, 0.3)
-    field_datas = {90.0: _ramsey_synth(90.0, 0.5), 506.0: _ramsey_synth(506.0, 0.9)}
+    from core.constants import MU_E
+    # synthetic fixed-drive fringes exactly on the theory line f = MU_E*B/2pi
+    theory = MU_E / (2 * np.pi)
+    zero = _ramsey_synth(0.0, 1e-9)  # fringe-less reference (fit falls back to decay)
+    zero["retrack_drive"] = False
+    field_datas = {}
+    for b in (1.0, 2.0):
+        d = _ramsey_synth(b, theory * b)
+        d["retrack_drive"] = False
+        field_datas[b] = d
     fig, summary = E.plot_ramsey_field_sweep_result(zero, field_datas, "Doherty", save_as=None)
-    assert {"slope", "slope_over_mu_e", "f0", "slope_peak", "slope_area",
+    assert {"slope", "f0", "theory_slope", "slope_ratio", "retrack_drive",
             "per_field"} <= set(summary)
+    assert summary["retrack_drive"] is False
     assert len(summary["per_field"]) == 3
     assert {"field", "f_fft", "f_fit", "f_peakdiff", "area_diff",
-            "B_from_slope", "B_from_peakfreq", "B_from_diff", "B_expected"} <= set(
-        summary["per_field"][0])
-    assert len(fig.axes) >= 6  # 2x3 grid (+ a twin axis on the Δ-spectrum-vs-B panel)
+            "B_inferred", "B_expected"} <= set(summary["per_field"][0])
+    # the exact inversion recovers the applied fields
+    for row in summary["per_field"][1:]:
+        assert abs(row["B_inferred"] - row["B_expected"]) < 0.2
+    assert len(fig.axes) >= 6  # 2x3 grid
     pytest.importorskip("IPython")
     E.show_ramsey_field_table(summary, "Doherty")
     _close(fig)
@@ -281,12 +295,15 @@ def test_show_ramsey_comparison_table():
     E.show_ramsey_comparison_table(cmp)
 
 
-def test_spin_echo_field_sweep_inference():
+def test_spin_echo_field_sweep_observables():
     t = np.linspace(0.05, 5.0, 40)
     zero = {"echo_times": t, "field": 0.0, "signals": {"no-HF": np.exp(-t / 2.0) + 0.1}}
     fd = {90.0: {"echo_times": t, "field": 90.0, "signals": {"no-HF": np.exp(-t / 1.8) + 0.1}}}
     fig, summary = E.plot_spin_echo_field_sweep_result(zero, fd, "no-HF", save_as=None)
-    assert "per_field" in summary and "tau" in summary["per_field"][0]
+    assert {"per_field", "t2_lindblad"} <= set(summary)
+    row = summary["per_field"][0]
+    assert {"field", "T2", "p", "r2", "best", "f_mod", "mod_depth"} <= set(row)
+    assert abs(row["T2"] - 2.0) < 0.3  # recovers the synthetic decay constant
     pytest.importorskip("IPython")
     E.show_spin_echo_field_table(summary, "no-HF")
     _close(fig)
@@ -343,6 +360,95 @@ def test_integrate_readout_window():
     full = E.integrate_readout(trace, t, None)
     win = E.integrate_readout(trace, t, 1.0)
     assert 0 < win < full  # a shorter window integrates less of the trace
+
+
+# --------------------------------------------------------------- literature fit round-trips
+
+
+def _recover(func, t, truth, guess):
+    import scipy.optimize as opt
+    y = func(t, *truth)
+    popt, _ = opt.curve_fit(func, t, y, p0=guess, maxfev=20000)
+    return popt
+
+
+def test_ramsey_decay_roundtrip():
+    from core.utils import ramsey_decay
+    t = np.linspace(0.05, 8.0, 300)
+    truth = [0.1, 0.8, 2.5, 0.45, 0.3]  # A, B, T2s, f, phi
+    popt = _recover(ramsey_decay, t, truth, [0.0, 1.0, 2.0, 0.4, 0.0])
+    assert np.allclose(popt, truth, rtol=1e-3, atol=1e-3)
+
+
+def test_echo_decay_roundtrip():
+    from core.utils import echo_decay
+    t = np.linspace(0.05, 5.0, 200)
+    truth = [0.1, 0.9, 1.5, 1.3]  # A, B, T2, p
+    popt = _recover(echo_decay, t, truth, [0.0, 1.0, 2.0, 1.0])
+    assert np.allclose(popt, truth, rtol=1e-3, atol=1e-3)
+
+
+def test_eseem_echo_roundtrip():
+    from core.utils import eseem_echo
+    t = np.linspace(0.05, 5.0, 400)
+    truth = [1.0, 0.3, 2.0, 0.8, 0.2, 1.5, 1.0]  # A, A_m, t_m, f_m, phi, T2, p
+    popt = _recover(eseem_echo, t, truth, [0.9, 0.2, 1.5, 0.7, 0.0, 2.0, 1.0])
+    assert np.allclose(popt, truth, rtol=1e-2, atol=1e-2)
+
+
+def test_two_cos_decay_roundtrip():
+    from core.utils import two_cos_decay
+    t = np.linspace(0.05, 10.0, 400)
+    truth = [1.0, 0.4, 0.24, 0.3, 0.31, 2.0, 1.0]  # D, a1, f1, a2, f2, T2s, p
+    popt = _recover(two_cos_decay, t, truth, [0.9, 0.3, 0.22, 0.3, 0.33, 1.5, 1.0])
+    assert np.allclose(popt, truth, rtol=5e-2, atol=5e-2)
+
+
+# ------------------------------------------------------- expected fringes / field inversion
+
+
+def test_expected_fringes_nohf_fixed_drive():
+    from core.constants import D_GS, MU_E
+    from core.protocols.analysis import expected_fringes, field_from_fringe
+    # fixed drive at D_GS, B = 1 G: single addressed transition detuned by MU_E*B,
+    # observable at MU_E*B/2pi (the verified 0.4456 MHz fringe of the shipped cache)
+    freqs, weights = expected_fringes("no-HF", 1.0, D_GS)
+    assert freqs.size >= 1
+    assert abs(freqs[0] - MU_E / (2 * np.pi)) < 1e-6
+    assert weights[0] == 1.0
+    # and the inversion recovers the field from that fringe
+    assert abs(field_from_fringe(freqs[0]) - 1.0) < 1e-9
+
+
+def test_expected_fringes_retracked_is_field_independent():
+    from core.constants import D_GS, MU_E
+    from core.protocols.analysis import expected_fringes
+    # retracked drive: the addressed (-1) transition has ~0 detuning at any field
+    for b in (0.0, 90.0, 506.0):
+        freqs, _ = expected_fringes("no-HF", b, D_GS - MU_E * b)
+        assert freqs.min() < 1e-6
+
+
+def test_expected_fringes_hyperfine_half_splitting():
+    from core.constants import A_GS, A_PAR, D_GS
+    from core.protocols.analysis import expected_fringes
+    # drive centered on the N-15 doublet -> detunings ~ A_parallel/2 (slightly dressed)
+    for model, apar in (("Doherty", A_GS[0]), ("Duarte", A_PAR[0])):
+        freqs, _ = expected_fringes(model, 0.0, D_GS)
+        assert freqs.size >= 2
+        assert abs(freqs[0] - apar / 2 / (2 * np.pi)) < 0.02
+
+
+def test_expected_fringes_rejects_unknown_model():
+    from core.protocols.analysis import expected_fringes
+    with pytest.raises(ValueError):
+        expected_fringes("nope", 0.0, 2870.0)
+
+
+def test_fringe_detuning_conversions_roundtrip():
+    from core.protocols.analysis import detuning_from_fringe, fringe_from_detuning
+    delta = 2.8
+    assert abs(detuning_from_fringe(fringe_from_detuning(delta)) - delta) < 1e-12
 
 
 # --------------------------------------------------------------------------- optimizers

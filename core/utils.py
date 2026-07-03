@@ -1,4 +1,19 @@
-################### Imports #############################
+"""Shared helpers: field/spin constructors, normalizations and the fit-model catalogue.
+
+Units follow the package convention (MHz, us, G — see ``core/protocols``). Two frequency
+parameterizations coexist in the fit catalogue and must not be mixed up:
+
+- the legacy oscillatory fits (:func:`damp_sin`, :func:`damp_cos`, :func:`sinn`,
+  :func:`beat2`) take an **angular** frequency ``omega`` in rad/us;
+- the literature fits (:func:`ramsey_decay`, :func:`eseem_echo`, :func:`two_cos_decay`)
+  take a **linear** frequency ``f`` in MHz (the ``2*pi`` is written out inside), matching
+  how fringe frequencies are read off an FFT of the signal.
+
+Decay constants (``tau``, ``T2``) are always linear time constants in us, directly
+comparable to the Lindblad ``T2_GS``.
+"""
+
+from __future__ import annotations
 
 import numpy as np
 import scipy as scp
@@ -192,18 +207,18 @@ def damp_sin(x, A, omega, phi, tau, D):
 
 def damp_cos(x, A, omega, phi, tau, D):
     """
-    Damped sine function.
+    Damped cosine function.
 
     Parameters:
     x (numpy.ndarray): Input array.
     A (float): Amplitude.
-    omega (float): Angular frequency.
+    omega (float): Angular frequency (rad/us).
     phi (float): Phase shift.
     tau (float): Damping time constant.
     D (float): Offset value.
 
     Returns:
-    numpy.ndarray: Damped sine values.
+    numpy.ndarray: Damped cosine values.
     """
     return A * np.exp(-x / tau) * np.cos(omega * x + phi) + D
 
@@ -226,16 +241,18 @@ def expo(x, A, tau, D):
 
 def sinn(x, x0, A, omega, phi, D):
     """
-    Sin function.
+    Undamped sine with a shifted origin.
 
     Parameters:
     x (numpy.ndarray): Input array.
+    x0 (float): Origin shift.
     A (float): Amplitude.
-    tau (float): Time constant.
+    omega (float): Angular frequency (rad/us).
+    phi (float): Phase shift.
     D (float): Offset value.
 
     Returns:
-    numpy.ndarray: Exponential decay values.
+    numpy.ndarray: Sine values.
     """
     return A * np.sin(omega * (x - x0) + phi) + D
 
@@ -275,6 +292,117 @@ def stretched_exp(x, A, tau, beta, D):
     numpy.ndarray: Stretched-exponential values.
     """
     return A * np.exp(-((x / tau) ** beta)) + D
+
+
+def ramsey_decay(x: np.ndarray, A: float, B: float, t2s: float, f: float,
+                 phi: float) -> np.ndarray:
+    """Single-detuning Ramsey fringe: ``A + B*exp(-x/t2s)*cos(2*pi*f*x + phi)``.
+
+    The free-induction signal of one addressed transition oscillates at the drive-transition
+    detuning and decays on T2* — Krantz et al., Appl. Phys. Rev. 6, 021318 (2019), Eq. (44)
+    (off-diagonal element ``exp(i*delta_omega*t)*exp(-Gamma_2*t)``); Barry et al.,
+    Rev. Mod. Phys. 92, 015004 (2020), Sec. I.D-E.
+
+    Parameters
+    ----------
+    x : np.ndarray
+        Free-precession times (us).
+    A : float
+        Baseline offset.
+    B : float
+        Fringe amplitude.
+    t2s : float
+        Dephasing time T2* (us).
+    f : float
+        Fringe (detuning) frequency in MHz — linear, not angular.
+    phi : float
+        Phase at x = 0.
+    """
+    return A + B * np.exp(-x / t2s) * np.cos(2 * np.pi * f * x + phi)
+
+
+def echo_decay(x: np.ndarray, A: float, B: float, t2: float, p: float) -> np.ndarray:
+    """Stretched-exponential echo envelope: ``A + B*exp(-(x/t2)**p)``.
+
+    Standard Hahn-echo (and FID-envelope) decay form; the exponent ``p`` encodes the noise
+    origin (p = 1 Lorentzian-lineshape dephasing, p = 2 Gaussian) — Barry et al.,
+    Rev. Mod. Phys. 92, 015004 (2020), Eq. (13) and App. A.5/A.7.
+
+    Parameters
+    ----------
+    x : np.ndarray
+        Total echo times (us).
+    A : float
+        Baseline offset.
+    B : float
+        Decay amplitude.
+    t2 : float
+        Coherence time T2 (us).
+    p : float
+        Stretch exponent.
+    """
+    return A + B * np.exp(-((x / t2) ** p))
+
+
+def eseem_echo(x: np.ndarray, A: float, A_m: float, t_m: float, f_m: float, phi: float,
+               t2: float, p: float) -> np.ndarray:
+    """ESEEM-modulated echo: ``(A + A_m*exp(-x/t_m)*cos(2*pi*f_m*x + phi))*exp(-(x/t2)**p)``.
+
+    Electron-spin-echo envelope modulation: anisotropic electron-nuclear coupling modulates
+    the two-pulse echo envelope at nuclear transition frequencies — Rowan, Hahn & Mims,
+    Phys. Rev. 137, A61 (1965). The stretched-exponential envelope follows Barry et al.,
+    Rev. Mod. Phys. 92, 015004 (2020), Eq. (13).
+
+    Parameters
+    ----------
+    x : np.ndarray
+        Total echo times (us).
+    A : float
+        Unmodulated fraction of the echo amplitude.
+    A_m : float
+        Modulation amplitude.
+    t_m : float
+        Modulation damping time (us).
+    f_m : float
+        Modulation frequency in MHz (nuclear-transition scale) — linear, not angular.
+    phi : float
+        Modulation phase at x = 0.
+    t2 : float
+        Coherence time T2 (us) of the overall envelope.
+    p : float
+        Stretch exponent of the envelope.
+    """
+    return (A + A_m * np.exp(-x / t_m) * np.cos(2 * np.pi * f_m * x + phi)) * np.exp(
+        -((x / t2) ** p)
+    )
+
+
+def two_cos_decay(x: np.ndarray, D: float, a1: float, f1: float, a2: float, f2: float,
+                  t2s: float, p: float) -> np.ndarray:
+    """Two-line FID: ``exp(-(x/t2s)**p)*(D - a1*cos(2*pi*f1*x) - a2*cos(2*pi*f2*x))``.
+
+    Free-induction decay with two resolved (e.g. hyperfine-split) transitions, each
+    contributing a cosine at its own drive-transition detuning under a common stretched
+    dephasing envelope — Barry et al., Rev. Mod. Phys. 92, 015004 (2020), Sec. I.E/III.D.
+
+    Parameters
+    ----------
+    x : np.ndarray
+        Free-precession times (us).
+    D : float
+        Envelope baseline.
+    a1, a2 : float
+        Amplitudes of the two fringe components.
+    f1, f2 : float
+        Fringe (detuning) frequencies in MHz — linear, not angular.
+    t2s : float
+        Dephasing time T2* (us).
+    p : float
+        Stretch exponent.
+    """
+    return np.exp(-((x / t2s) ** p)) * (
+        D - a1 * np.cos(2 * np.pi * f1 * x) - a2 * np.cos(2 * np.pi * f2 * x)
+    )
 
 
 def taylor_fit(x, y, degree: int = 8):

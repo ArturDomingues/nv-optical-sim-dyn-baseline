@@ -133,13 +133,17 @@ def plot_odmr(mw_frequencies, pl_signal, field, rabi, ax=None, label=None,
 def plot_ramsey(free_times, signal, field, rabi, ax=None, label=None, has_hyperfine=False,
                 fit=True, t2=1.5, guess=None):
     """Plot Ramsey fringes: standardized signal vs free-evolution time ``tau``. Fits an
-    exponential decay (no hyperfine) or a damped cosine (hyperfine), returning the fit params.
+    exponential decay (no hyperfine, retracked drive: detuning ~ 0) or a damped cosine
+    (hyperfine), returning the fit params.
 
-    Ramsey resolves the resonant (Zeeman) frequency and B-field, so the damped-cosine starting
-    guess seeds the fringe frequency from the signal's FFT peak (falling back to the Zeeman drive
-    ``2*pi*MU_E*field``) and ``tau`` (T2) from the envelope decay; pass ``guess`` to override.
-    For the hyperfine fit the returned params also include ``B_fit`` (G) and ``f_res`` (MHz)
-    derived from the fitted angular frequency ``om``. Returns ``(ax, fitted_params | None)``.
+    The fringe oscillates at the drive-transition **detuning** (Ramsey 1950; Krantz 2019,
+    Eq. (44)). Under the package convention (``wiki/units-and-conventions.md``) the fitted
+    angular frequency ``om`` (rad/us) numerically equals the physical detuning in constant
+    units (MHz), and the observable fringe is ``om/2pi`` MHz. The hyperfine fit therefore
+    also returns ``f_fringe`` (MHz, as read off an FFT), ``detuning`` (constant units) and
+    ``B_fixed_drive`` = ``|om|/MU_E`` (G) — the field estimate that is only meaningful when
+    the drive is *fixed* at the zero-field resonance, not retracked per field.
+    Returns ``(ax, fitted_params | None)``.
     """
     if ax is None:
         _, ax = plt.subplots(figsize=(14, 8))
@@ -155,10 +159,10 @@ def plot_ramsey(free_times, signal, field, rabi, ax=None, label=None, has_hyperf
             ax, fitted = fit_plot_data(
                 damp_cos, free_times, y, ["A", "om", "phi", "tau", "D"], guess,
                 ax=ax, label=label, xlabel=r"$\tau\ (\mu s)$", ylabel="PL (a.u.)")
-            om_fit = fitted["om"][0]
-            fitted["f_res"] = (abs(om_fit) / (2 * np.pi), fitted["om"][1] / (2 * np.pi))
-            fitted["B_fit"] = (abs(om_fit) / (2 * np.pi * MU_E),
-                               fitted["om"][1] / (2 * np.pi * MU_E))
+            om_fit, om_err = fitted["om"]
+            fitted["f_fringe"] = (abs(om_fit) / (2 * np.pi), om_err / (2 * np.pi))
+            fitted["detuning"] = (abs(om_fit), om_err)
+            fitted["B_fixed_drive"] = (abs(om_fit) / MU_E, om_err / MU_E)
         else:
             tau0 = _decay_time_guess(free_times, y) or t2
             if guess is None:

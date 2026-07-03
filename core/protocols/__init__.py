@@ -30,6 +30,12 @@ from ._defaults import (
     ramsey_pump_factor,
     ramsey_pump_rate,
 )
+from .analysis import (
+    detuning_from_fringe,
+    expected_fringes,
+    field_from_fringe,
+    fringe_from_detuning,
+)
 from .coherence import ramsey, ramsey_sweep, spin_echo, spin_echo_sweep
 from .odmr import (
     cw_odmr,
@@ -44,6 +50,10 @@ __all__ = [
     "cw_odmr",
     "cw_odmr_serial",
     "default_drive",
+    "detuning_from_fringe",
+    "expected_fringes",
+    "field_from_fringe",
+    "fringe_from_detuning",
     "default_phase",
     "default_pump_rate",
     "default_rabi",

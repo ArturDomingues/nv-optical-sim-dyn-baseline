@@ -9,12 +9,22 @@ import scipy as scp
 from ..models import B0, D_GS, MU_E
 
 
-def readout_contrast(model, init_state, pl_operator, field, pump_prepare, pump_readout, rabi,
-                     readtime=3.0):
+def readout_contrast(model, init_state, pl_operator, field: float, pump_prepare: float,
+                     pump_readout: float, rabi: float, readtime: float = 3.0):
     """Reference signals ``s0`` (m_s=0, bright) and ``s1`` (m_s=±1, dark) for normalizing
-    Ramsey/ODMR. Integrates the PL operator over a readout window (Simpson) as in the masters
-    ``contrast()``. Returns ``(s0, s1, s0_integrated, s1_integrated)``.
+    Ramsey/ODMR contrast as ``(S - s1)/(s0 - s1)`` (Barry et al., Rev. Mod. Phys. 92, 015004
+    (2020), Sec. II.A: contrast from the bright/dark PL difference).
+
+    Prepares m_s=0 with a 10 us laser pulse, reads the PL for ``readtime`` (us), then applies
+    a pi pulse (``pi/rabi``, m_s=±1) and reads again. Integrates the PL operator over the
+    readout window both as a plain sum and with Simpson quadrature (as in the masters
+    ``contrast()``). Returns ``(s0, s1, s0_integrated, s1_integrated)``.
     """
+    if readtime <= 0 or readtime > 10.0:
+        raise ValueError(f"readtime must be in (0, 10] us (the readout pulse length), "
+                         f"got {readtime}")
+    if rabi <= 0:
+        raise ValueError(f"rabi must be > 0 (sets the pi-pulse duration), got {rabi}")
     drive = D_GS - MU_E * field
     window = int(5000 * readtime / 10)  # masters: wind = int(5000*readtime/10)
 

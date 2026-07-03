@@ -1,8 +1,23 @@
-"""Coherence protocols: Ramsey and Hahn spin echo (single sequence + parallel sweep)."""
+"""Coherence protocols: Ramsey and Hahn spin echo (single sequence + parallel sweep).
+
+Sequences follow the textbook forms (Ramsey, Phys. Rev. 78, 695 (1950); Hahn, Phys. Rev. 80,
+580 (1950); Barry et al., Rev. Mod. Phys. 92, 015004 (2020), Sec. I.D-E):
+
+- Ramsey:    Laser -> Free(t_wait) -> pi/2 -> Free(free_time) -> pi/2 -> Laser(readout)
+- Spin echo: Laser -> Free(t_wait) -> pi/2 -> Free(t/2) -> pi -> Free(t/2) -> pi/2 -> Laser
+
+Pulse durations come from the angular Rabi frequency ``om_r`` (rad/us): ``t_pi = pi/om_r``.
+For how fringe frequencies in the returned signals relate to physical detunings, see
+:mod:`core.protocols.analysis` and ``wiki/units-and-conventions.md``.
+
+These protocols were simulated (but not analyzed) in the dissertation; the analysis lives in
+Tutorials 6-7 and ``examples/protocol_runs``.
+"""
 
 from __future__ import annotations
 
 from functools import partial
+from typing import Callable
 
 import numpy as np
 import qutip as qt
@@ -11,16 +26,51 @@ from ..models import B
 from ._defaults import default_drive, default_pump_rate, default_rabi, ramsey_pump_rate
 
 
-# --------------------------------------------------------------------------- #
-# Not in Dissertation, but I have done the simulation, just didn't had time to analyse and include
-# Ramsey: laser -> free -> pi/2 -> free(t) -> pi/2 -> laser readout
-# --------------------------------------------------------------------------- #
 def ramsey(
-    free_time, t_prepare, t_wait, t_readout, model, init_state, exp_ops,
-    b=B, om_r=default_rabi, w_p=default_pump_rate, om=default_drive,
+    free_time: float, t_prepare: float, t_wait: float, t_readout: float,
+    model: Callable, init_state: qt.Qobj, exp_ops: list,
+    b: np.ndarray = B, om_r: float = default_rabi, w_p: float = default_pump_rate,
+    om: float = default_drive,
 ):
-    """One Ramsey sequence at interrogation time ``free_time``. Returns
-    ``(free_time, pl_signal, times, populations, results)``."""
+    """One Ramsey sequence at interrogation time ``free_time``.
+
+    Parameters
+    ----------
+    free_time : float
+        Free-precession (interrogation) time between the two pi/2 pulses (us).
+    t_prepare, t_wait, t_readout : float
+        Initialization-laser, pre-pulse free-evolution and readout-laser durations (us).
+    model : Callable
+        A ``dynamics_*`` driver from :mod:`core.models` (keyword API
+        ``model(duration, state, b=, om_r=, om=, w_p=, ti=, mode=, progress_bar=)``).
+    init_state : qt.Qobj
+        Initial density matrix / ket in the model's Hilbert space.
+    exp_ops : list
+        Measurement operators; indices 3..5 must project onto the excited-state triplet
+        (the PL signal sums their populations during readout).
+    b : np.ndarray
+        Magnetic-field vector (G), e.g. from :func:`core.utils.B0`.
+    om_r : float
+        Angular Rabi frequency (rad/us); sets ``t_pi/2 = pi/(2*om_r)``.
+    w_p : float
+        Laser pump rate for preparation (readout uses the elevated ``ramsey_pump_rate``).
+    om : float
+        MW drive frequency (constant units; see the module docstring).
+
+    Returns
+    -------
+    tuple
+        ``(free_time, pl_signal, times, populations, results)`` where ``pl_signal`` is the
+        readout-integrated excited-state population and ``populations`` has shape
+        ``(len(exp_ops), n_times)``.
+    """
+    if free_time < 0:
+        raise ValueError(f"free_time must be >= 0, got {free_time}")
+    if om_r <= 0:
+        raise ValueError(f"om_r must be > 0 (sets the pulse durations), got {om_r}")
+    if len(exp_ops) < 6:
+        raise ValueError("exp_ops must contain at least 6 operators "
+                         "(indices 3..5 are the excited-state projectors)")
     segment_results = np.array([])
     ti = 0.0
     tf, result = model(t_prepare, init_state, b=b, om_r=om_r, om=om, w_p=w_p,
@@ -56,9 +106,17 @@ def ramsey(
     return free_time, pl_signal, times, populations, segment_results
 
 
-def ramsey_sweep(t_prepare, t_wait, free_times, t_readout, model, init_state, exp_ops,
-                 b, om_r, w_p, om):
-    """Ramsey, parallel over the interrogation-time sweep ``free_times``."""
+def ramsey_sweep(t_prepare: float, t_wait: float, free_times: np.ndarray, t_readout: float,
+                 model: Callable, init_state: qt.Qobj, exp_ops: list,
+                 b: np.ndarray, om_r: float, w_p: float, om: float):
+    """Ramsey, parallel (loky) over the interrogation-time sweep ``free_times``.
+
+    Same parameters and per-point return values as :func:`ramsey`; the sweep returns stacked
+    arrays ``(free_times, pl_signal, times, populations, results)`` where the last three are
+    object arrays (per-point time grids are ragged across the dynamics t_bins switch).
+    """
+    if len(free_times) == 0:
+        raise ValueError("free_times must not be empty")
     run_single = partial(
         ramsey, t_prepare=t_prepare, t_wait=t_wait, t_readout=t_readout,
         model=model, init_state=init_state, exp_ops=exp_ops, b=b, om_r=om_r, w_p=w_p, om=om,
@@ -79,17 +137,31 @@ def ramsey_sweep(t_prepare, t_wait, free_times, t_readout, model, init_state, ex
     return free_times_out, pl_signal, times, populations, results
 
 
-# --------------------------------------------------------------------------- #
-# Not in Dissertation, new thing I asked the AI to add, but was planned and written, just organized
-# Spin echo: laser -> free -> pi/2 -> free(t/2) -> pi -> free(t/2) -> pi/2 -> readout
-# --------------------------------------------------------------------------- #
 def spin_echo(
-    echo_time, t_prepare, t_wait, t_readout, model, init_state, exp_ops,
-    b=B, om_r=default_rabi, w_p=default_pump_rate, om=default_drive,
+    echo_time: float, t_prepare: float, t_wait: float, t_readout: float,
+    model: Callable, init_state: qt.Qobj, exp_ops: list,
+    b: np.ndarray = B, om_r: float = default_rabi, w_p: float = default_pump_rate,
+    om: float = default_drive,
 ):
-    """One Hahn spin-echo sequence with total free-evolution ``echo_time`` (split by the
-    refocusing pi pulse into two equal halves). Returns
-    ``(echo_time, pl_signal, times, populations, results)``."""
+    """One Hahn spin-echo sequence with total free evolution ``echo_time``.
+
+    The central pi pulse splits the free evolution into two equal halves and refocuses
+    dephasing from static detunings (Hahn 1950); see ``wiki/hahn-echo-analysis.md`` for what
+    that implies under purely Markovian (Lindblad) dephasing. Parameters are as in
+    :func:`ramsey`, with ``echo_time`` the *total* free-evolution time.
+
+    Returns
+    -------
+    tuple
+        ``(echo_time, pl_signal, times, populations, results)``.
+    """
+    if echo_time < 0:
+        raise ValueError(f"echo_time must be >= 0, got {echo_time}")
+    if om_r <= 0:
+        raise ValueError(f"om_r must be > 0 (sets the pulse durations), got {om_r}")
+    if len(exp_ops) < 6:
+        raise ValueError("exp_ops must contain at least 6 operators "
+                         "(indices 3..5 are the excited-state projectors)")
     half = 0.5 * echo_time
     t_pi_half = 0.5 * np.pi / om_r
     t_pi = np.pi / om_r
@@ -120,9 +192,15 @@ def spin_echo(
     return echo_time, pl_signal, times, populations, segment_results
 
 
-def spin_echo_sweep(t_prepare, t_wait, echo_times, t_readout, model, init_state, exp_ops,
-                    b, om_r, w_p, om):
-    """Spin echo, parallel over the echo-time sweep ``echo_times``."""
+def spin_echo_sweep(t_prepare: float, t_wait: float, echo_times: np.ndarray, t_readout: float,
+                    model: Callable, init_state: qt.Qobj, exp_ops: list,
+                    b: np.ndarray, om_r: float, w_p: float, om: float):
+    """Spin echo, parallel (loky) over the echo-time sweep ``echo_times``.
+
+    Same conventions as :func:`ramsey_sweep`.
+    """
+    if len(echo_times) == 0:
+        raise ValueError("echo_times must not be empty")
     run_single = partial(
         spin_echo, t_prepare=t_prepare, t_wait=t_wait, t_readout=t_readout,
         model=model, init_state=init_state, exp_ops=exp_ops, b=b, om_r=om_r, w_p=w_p, om=om,
