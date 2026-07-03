@@ -7,23 +7,25 @@ import numpy as np
 
 import core.plot_funcs as pf
 from core import protocols as P
-from core.constants import A_GS, A_PAR, T2_GS
+from core.constants import T2_GS
 from core.plot_funcs.spectra import (
     _decay_time_guess,
     _fringe_frequency_guess,
     spectrum_difference,
 )
+from core.protocols.analysis import expected_fringes, field_from_fringe
 from core.utils import (
-    beat2,
-    damp_cos,
-    damp_sin,
+    echo_decay,
+    eseem_echo,
     expo,
     gen_gauss,
     lorent,
     max_reg,
+    ramsey_decay,
     stand,
     stretched_exp,
     taylor_fit,
+    two_cos_decay,
 )
 
 from ._infra import MODELS, save_both_themes
@@ -454,33 +456,42 @@ def plot_ramsey_result(data: dict, save_as: str | None = "ramsey.png"):
     return fig, fits
 
 
-def _hyperfine_apar(model_label: str) -> float:
-    """Parallel hyperfine coupling A_parallel (MHz) for a model — the expected Ramsey fringe at
-    B=0. Duarte uses the anisotropic tensor (`A_PAR`), Doherty/others the isotropic `A_GS`."""
-    return A_PAR[0] if model_label == "Duarte" else A_GS[0]
+def _resolvable_expected_fringes(model_label: str, field: float, drive: float,
+                                 t: np.ndarray) -> np.ndarray:
+    """Eigenvalue-predicted fringe frequencies (MHz, observable convention) that the sampled
+    ``t`` grid can actually resolve (below Nyquist, above ~one period per record)."""
+    freqs, _ = expected_fringes(model_label, field, drive)
+    if freqs.size == 0:
+        return freqs
+    dt = float(np.mean(np.diff(t)))
+    span = float(t[-1] - t[0])
+    nyquist = 0.5 / dt if dt > 0 else np.inf
+    f_min = 1.0 / span if span > 0 else 0.0
+    return freqs[(freqs < nyquist) & (freqs > f_min)]
 
 
-def _ramsey_fit_candidates(t, y, has_hf: bool, field: float, apar: float):
-    """Build the (name, func, param_names, guess) candidate list for a Ramsey fringe, seeding the
-    fringe frequency from the FFT peak and falling back to the hyperfine splitting ``2*pi*apar``
-    (HF) or the Zeeman drive ``2*pi*MU_E*B`` (B!=0) — never 0 — and ``tau`` from the envelope or
-    ``T2_GS``."""
+def _ramsey_fit_candidates(t, y, model_label: str, field: float, drive: float):
+    """(name, func, param_names, guess) candidates for a Ramsey fringe.
+
+    Physical models (see ``wiki/ramsey-analysis.md``): a single-detuning damped cosine
+    (:func:`ramsey_decay`, Krantz 2019 Eq. (44)), a two-line FID (:func:`two_cos_decay`,
+    Barry 2020 Sec. I.E) and decay-only null models. Fringe seeds come from the signal FFT
+    with the eigenvalue prediction of :func:`core.protocols.analysis.expected_fringes` as
+    fallback; ``T2*`` seeds from the envelope or ``T2_GS``.
+    """
     amp = (np.max(y) - np.min(y)) / 2 or 1.0
     off = (np.max(y) + np.min(y)) / 2
+    pred = _resolvable_expected_fringes(model_label, field, drive, t)
     fft_om = _fringe_frequency_guess(t, y)
-    if fft_om and fft_om > 0:
-        om0 = fft_om
-    elif has_hf:
-        om0 = 2 * np.pi * apar
-    elif field != 0:
-        om0 = 2 * np.pi * P.MU_E * field
-    else:
-        om0 = 2 * np.pi * apar  # last resort, never 0
+    f0 = fft_om / (2 * np.pi) if fft_om else (pred[0] if pred.size else 0.1)
+    f1 = pred[0] if pred.size else f0
+    f2 = pred[1] if pred.size > 1 else f0
     tau0 = _decay_time_guess(t, y) or T2_GS
     return [
-        ("damp_cos", damp_cos, ["A", "om", "phi", "tau", "D"], [amp, om0, np.pi / 2, tau0, off]),
-        ("damp_sin", damp_sin, ["A", "om", "phi", "tau", "D"], [amp, om0, 0.0, tau0, off]),
-        ("beat2", beat2, ["A", "om1", "om2", "tau", "D"], [amp, om0, om0 / 3, tau0, off]),
+        ("ramsey_decay", ramsey_decay, ["A", "B", "T2s", "f", "phi"],
+         [off, amp, tau0, f0, 0.0]),
+        ("two_cos_decay", two_cos_decay, ["D", "a1", "f1", "a2", "f2", "T2s", "p"],
+         [off, amp / 2, f1, amp / 2, f2, tau0, 1.0]),
         ("expo", expo, ["A", "tau", "D"], [amp, tau0, off]),
         ("stretched_exp", stretched_exp, ["A", "tau", "beta", "D"], [amp, tau0, 1.0, off]),
     ]
@@ -512,15 +523,14 @@ def plot_ramsey_best_fits_result(data: dict, model_label: str, top_n: int = 2,
     (lowest reduced chi-square) side by side, plus a final panel with a polynomial (truncated Taylor
     series) least-squares fit. Returns ``(fig, ranked)`` where ``ranked`` is the full
     :func:`pf.best_fit` ranking (best first), so the caller can render :func:`show_ramsey_fit_table`.
-    Guesses are seeded from the expected simulation values (hyperfine ``A_parallel``, ``T2_GS``,
-    B/Rabi) and the signal FFT."""
+    Fringe guesses are seeded from the signal FFT with the eigenvalue-predicted detunings
+    (:func:`core.protocols.analysis.expected_fringes`) as fallback; ``T2*`` from the envelope."""
     entry = data["signals"][model_label]
     field, rabi = data["field"], data["rabi"]
     drive = data.get("drive", P.D_GS - P.MU_E * field)
     t = np.asarray(data["free_times"], dtype=float)
     y = stand(np.real(np.asarray(entry["signal"])))
-    apar = _hyperfine_apar(model_label)
-    candidates = _ramsey_fit_candidates(t, y, entry["has_hyperfine"], field, apar)
+    candidates = _ramsey_fit_candidates(t, y, model_label, field, drive)
     ranked = pf.best_fit(t, y, candidates)
     shown = ranked[:top_n]
 
@@ -556,29 +566,35 @@ def _fringe_mhz(t, y):
 
 def plot_ramsey_field_comparison_result(zero_data: dict, field_data: dict, model_label: str,
                                         save_as: str | None = "ramsey_field_comparison.png"):
-    """Compare the zero-field and finite-field Ramsey fringe for one model to separate the hyperfine
-    splitting (the B=0 fringe) from any field-dependent (Zeeman) shift. Left panel overlays the two
-    standardized signals vs ``tau``; right panel overlays their FFTs. Returns ``(fig, summary)`` with
-    the FFT-peak fringe of each (``f_zero``/``f_field`` in MHz), their difference ``delta_f`` and the
-    field inferred from it (``B_inferred = delta_f / MU_E``) next to the actual ``field``.
+    """Compare the zero-field and finite-field Ramsey fringe for one model.
 
-    Note: if the simulation retracks the drive to resonance per field, the fringe stays ~hyperfine
-    and ``delta_f ~ 0`` — i.e. B is not recoverable from the on-resonance fringe; the figure makes
-    that explicit rather than asserting a value."""
+    With a **retracked** drive this is a negative control: the drive follows the resonance, so
+    the fringe stays at the (field-independent) hyperfine detuning and ``delta_f ~ 0`` — B is
+    fundamentally not recoverable from the fringe (see ``wiki/ramsey-analysis.md``). With a
+    **fixed** drive the fringe shift measures the field directly. Left panel overlays the two
+    standardized signals vs ``tau``; middle their FFTs; right the complex spectrum difference.
+
+    Returns ``(fig, summary)`` with the FFT-peak fringes (``f_zero``/``f_field``, MHz), their
+    difference ``delta_f`` and ``B_inferred = 2*pi*delta_f/MU_E`` (the observable->constant
+    units conversion of :func:`core.protocols.analysis.field_from_fringe`) next to the actual
+    ``field``."""
     t0 = np.asarray(zero_data["free_times"], dtype=float)
     y0 = stand(np.real(np.asarray(zero_data["signals"][model_label]["signal"])))
     tf = np.asarray(field_data["free_times"], dtype=float)
     yf = stand(np.real(np.asarray(field_data["signals"][model_label]["signal"])))
     field = field_data["field"]
+    retracked = bool(field_data.get("retrack_drive", True))
     drive = field_data.get("drive", P.D_GS - P.MU_E * field)
     f_zero, f_field = _fringe_mhz(t0, y0), _fringe_mhz(tf, yf)
     delta_f = f_field - f_zero
     diff = spectrum_difference(t0, y0, yf)
     f_peak = diff["f_peakdiff"] if diff else float("nan")
     summary = {"f_zero": f_zero, "f_field": f_field, "delta_f": delta_f,
-               "B_inferred": delta_f / P.MU_E, "field": float(field), "model": model_label,
+               "B_inferred": field_from_fringe(f_field, f_zero), "field": float(field),
+               "model": model_label, "retrack_drive": retracked,
                "f_peakdiff": f_peak, "area_diff": diff["area_diff"] if diff else float("nan"),
-               "B_from_peakdiff": f_peak / P.MU_E if np.isfinite(f_peak) else float("nan")}
+               "B_from_peakdiff": (field_from_fringe(f_peak, 0.0)
+                                   if np.isfinite(f_peak) else float("nan"))}
 
     def build():
         fig, axes = plt.subplots(1, 3, figsize=(19, 6))
@@ -607,63 +623,88 @@ def plot_ramsey_field_comparison_result(zero_data: dict, field_data: dict, model
             pf.place_legend(axes[2], fontsize=11)
         axes[2].set_xlabel("Frequency (MHz)", fontsize=15)
         axes[2].minorticks_on()
+        mode = ("retracked drive — negative control: B not recoverable" if retracked
+                else "fixed drive")
         fig.suptitle(f"Ramsey 0-vs-field comparison — {model_label} "
-                     f"(drive={drive:.1f} MHz)", fontsize=15)
+                     f"(drive={drive:.1f} MHz, {mode})", fontsize=15)
         fig.tight_layout(rect=(0, 0, 1, 0.93))
         return fig
     fig = save_both_themes(build, save_as) if save_as else build()
     return fig, summary
 
 
-def _ramsey_fringe_fit_mhz(t, y, has_hf, field, apar):
-    """Fringe frequency (MHz) from the best oscillatory candidate's ``om``/``om1`` (``nan`` if the
-    winning fits carry no oscillation, e.g. a pure decay)."""
-    ranked = pf.best_fit(t, y, _ramsey_fit_candidates(t, y, has_hf, field, apar))
+def _ramsey_fringe_fit_mhz(t, y, model_label, field, drive):
+    """Fringe frequency (MHz, observable convention) from the best oscillatory candidate's
+    ``f``/``f1``. Returns ``nan`` if the winning fits carry no oscillation (pure decay) or
+    the fitted frequency falls outside the resolvable band (above Nyquist / below one period
+    per record) — an oscillatory model fitting noise on a decay converges to such values."""
+    dt = float(np.mean(np.diff(t)))
+    span = float(t[-1] - t[0])
+    nyquist = 0.5 / dt if dt > 0 else np.inf
+    f_min = 1.0 / span if span > 0 else 0.0
+    ranked = pf.best_fit(t, y, _ramsey_fit_candidates(t, y, model_label, field, drive))
     for r in ranked:
-        for key in ("om", "om1"):
+        for key in ("f", "f1"):
             if key in r["params"]:
-                return abs(r["params"][key][0]) / (2 * np.pi)
+                f = abs(r["params"][key][0])
+                if f_min < f < nyquist:
+                    return f
+                return float("nan")
     return float("nan")
 
 
 def plot_ramsey_field_sweep_result(zero_data: dict, field_datas: dict, model_label: str,
                                    save_as: str | None = "ramsey_field_sweep.png"):
-    """Recover the applied B from the Ramsey fringe across many fields, two ways. Top row: temporal
-    fringes, FFTs, and fringe-frequency-vs-B (the fringe ∝ ``μₑB`` with an a-priori unknown constant,
-    so the **slope** measures it — ``slope/μₑ`` — and ``B=(f-f0)/slope`` follows; the fringe is read
-    both from the FFT peak and the best fit). Bottom row: the **full complex spectrum difference**
-    vs the 0-field (``ΔRe``/``ΔIm`` and ``|F(B)-F(0)|`` with its peaks marked) plus two further B
-    estimates: from the **Δ-peak frequency** vs B (the side-lobe structure single-peak subtraction
-    misses) and from the integrated change ``∫|ΔF|df`` vs B.
+    """Recover the applied B from **fixed-drive** Ramsey fringes across many fields.
 
-    Returns ``(fig, summary)`` with ``slope``/``slope_over_mu_e``/``f0``, ``slope_peak``/``fpeak0``,
-    ``slope_area``/``area0``, and a ``per_field`` list (``field``, ``f_fft``, ``f_fit``, ``f_peakdiff``,
-    ``area_diff``, ``B_from_slope``, ``B_from_peakfreq``, ``B_from_diff``, ``B_expected``)."""
-    has_hf = bool(zero_data["signals"][model_label]["has_hyperfine"])
-    apar = _hyperfine_apar(model_label)
+    With the drive fixed at the zero-field resonance the addressed transition detunes by
+    ``MU_E*B``, so the observable fringe follows the parameter-free theory line
+    ``f(B) = f(0) + MU_E*B/2pi`` (see ``wiki/units-and-conventions.md``) and each field is
+    inferred directly as ``B = 2pi*(f(B) - f(0))/MU_E``
+    (:func:`core.protocols.analysis.field_from_fringe`) — no empirical slope calibration.
+    A linear fit of fringe-vs-B is still drawn as a *consistency check*: its slope should
+    reproduce ``MU_E/2pi`` (``slope_ratio ~ 1``).
 
+    Passing retracked-drive datasets instead turns the figure into the negative control (the
+    fringe stays ~hyperfine, the theory line does not describe the points and B is not
+    recoverable); the suptitle flags which case the data encodes.
+
+    Top row: temporal fringes, FFTs, fringe-vs-B with the theory line + linear fit. Bottom
+    row: complex spectrum differences vs 0-field (supplementary), and inferred-vs-expected B.
+
+    Returns ``(fig, summary)`` with ``slope``/``f0``/``slope_ratio`` (fit vs ``MU_E/2pi``),
+    ``retrack_drive``, and a ``per_field`` list (``field``, ``f_fft``, ``f_fit``,
+    ``f_peakdiff``, ``area_diff``, ``B_inferred``, ``B_expected``)."""
     def prep(d):
         t = np.asarray(d["free_times"], dtype=float)
         y = stand(np.real(np.asarray(d["signals"][model_label]["signal"])))
         return t, y
 
+    retracked = bool(zero_data.get("retrack_drive", True))
+    drive_of = {0.0: zero_data.get("drive", P.D_GS)}
     t0, y0 = prep(zero_data)
     sig_list = [(0.0, t0, y0)]
     for field, d in sorted(field_datas.items()):
         sig_list.append((float(field), *prep(d)))
+        drive_of[float(field)] = d.get("drive", P.D_GS)
 
     pts, diffs = [], []
     for field, t, y in sig_list:
         diff = spectrum_difference(t0, y0, y)
         diffs.append((field, diff))
-        pts.append((field, _fringe_mhz(t, y), _ramsey_fringe_fit_mhz(t, y, has_hf, field, apar),
+        pts.append((field, _fringe_mhz(t, y),
+                    _ramsey_fringe_fit_mhz(t, y, model_label, field, drive_of[field]),
                     diff["f_peakdiff"] if diff else float("nan"),
                     diff["area_diff"] if diff else float("nan")))
 
     bs = np.array([p[0] for p in pts])
     fs = np.array([p[2] if np.isfinite(p[2]) else p[1] for p in pts])
-    fpeaks = np.array([p[3] for p in pts])
-    areas = np.array([p[4] for p in pts])
+
+    # Zero-field reference fringe for the exact inference. Only a *fitted* oscillation counts:
+    # when the B=0 signal is a pure decay (no-HF, fixed drive) the FFT "peak" is envelope
+    # leakage, and the true reference is 0.
+    f_zero = pts[0][2] if np.isfinite(pts[0][2]) else 0.0
+    theory_slope = P.MU_E / (2 * np.pi)  # MHz/G, parameter-free
 
     def _lin(x, yv):  # linear fit over the finite points; (nan, nan) if too few
         m = np.isfinite(yv)
@@ -673,25 +714,21 @@ def plot_ramsey_field_sweep_result(zero_data: dict, field_datas: dict, model_lab
         return float(sl), float(ic)
 
     slope, f0 = _lin(bs, fs)
-    slope_peak, fpeak0 = _lin(bs, fpeaks)
-    slope_area, area0 = _lin(bs, areas)
     good_slope = np.isfinite(slope) and slope != 0
-    good_peak = np.isfinite(slope_peak) and slope_peak != 0
-    good_area = np.isfinite(slope_area) and slope_area != 0
 
     per_field = []
     for field, f_fft, f_fit, f_peak, area in pts:
-        f_use = f_fit if np.isfinite(f_fit) else f_fft
+        # only a fitted oscillation counts for the exact inference; an FFT bin on a pure
+        # decay is envelope leakage (a fringe-less signal means detuning ~ 0)
+        b_inf = (field_from_fringe(f_fit, f_zero) if np.isfinite(f_fit)
+                 else (0.0 if field == 0.0 else float("nan")))
         per_field.append({
             "field": field, "f_fft": f_fft, "f_fit": f_fit, "f_peakdiff": f_peak,
-            "area_diff": area, "B_expected": field,
-            "B_from_slope": (f_use - f0) / slope if good_slope else float("nan"),
-            "B_from_peakfreq": (f_peak - fpeak0) / slope_peak if good_peak else float("nan"),
-            "B_from_diff": (area - area0) / slope_area if good_area else float("nan")})
+            "area_diff": area, "B_expected": field, "B_inferred": b_inf})
     summary = {"slope": float(slope), "f0": float(f0), "model": model_label,
-               "slope_over_mu_e": float(slope / P.MU_E) if good_slope else float("nan"),
-               "slope_peak": slope_peak, "fpeak0": fpeak0,
-               "slope_area": slope_area, "area0": area0, "per_field": per_field}
+               "retrack_drive": retracked, "theory_slope": float(theory_slope),
+               "slope_ratio": float(slope / theory_slope) if good_slope else float("nan"),
+               "per_field": per_field}
 
     def build():
         fig, axes = plt.subplots(2, 3, figsize=(18, 10))
@@ -706,15 +743,19 @@ def plot_ramsey_field_sweep_result(zero_data: dict, field_datas: dict, model_lab
             pf.plot_fft(t, y, ax=axes[0, 1], label=f"{field:.0f}G", lw=2, fontsize=13)
         axes[0, 1].set_title("FFTs", fontsize=13)
         axes[0, 2].plot(bs, fs, "o", ms=8, color=pf.theme_tune("dodgerblue"))
+        xx = np.linspace(bs.min(), bs.max(), 50)
+        axes[0, 2].plot(xx, f_zero + theory_slope * xx, lw=2.5,
+                        color=pf.theme_tune("forestgreen"),
+                        label=rf"theory $f_0+\mu_e B/2\pi$ ({theory_slope:.3g} MHz/G)")
         if good_slope:
-            xx = np.linspace(bs.min(), bs.max(), 50)
-            axes[0, 2].plot(xx, slope * xx + f0, lw=2.5, color=pf.theme_tune("chocolate"),
-                            label=f"slope={slope:.3g} MHz/G\n"
-                                  rf"slope/$\mu_e$={slope / P.MU_E:.3g}")
-            pf.place_legend(axes[0, 2], fontsize=9)
+            axes[0, 2].plot(xx, slope * xx + f0, lw=2, ls="--",
+                            color=pf.theme_tune("chocolate"),
+                            label=f"linear fit: {slope:.3g} MHz/G "
+                                  f"(ratio {summary['slope_ratio']:.3g})")
+        pf.place_legend(axes[0, 2], fontsize=9)
         axes[0, 2].set_xlabel("B (G)", fontsize=13)
         axes[0, 2].set_ylabel("fringe (MHz)", fontsize=13)
-        axes[0, 2].set_title("fringe vs B (linear fit)", fontsize=13)
+        axes[0, 2].set_title("fringe vs B: theory line + fit check", fontsize=13)
         axes[0, 2].minorticks_on()
         for field, diff in diffs:
             if diff is None or field == 0.0:
@@ -724,36 +765,27 @@ def plot_ramsey_field_sweep_result(zero_data: dict, field_datas: dict, model_lab
                             label=rf"$\Delta$Im {field:.0f}G")
             line, = axes[1, 1].plot(diff["f"], diff["d_complex_abs"], lw=1.8, label=f"{field:.0f}G")
             pks_f, pks_h = diff.get("peaks_f"), diff.get("peaks_h")
-            if pks_f is not None and len(pks_f):  # mark the detected Δ peaks used for B-from-peak
+            if pks_f is not None and len(pks_f):
                 axes[1, 1].plot(pks_f[:3], pks_h[:3], "v", ms=7, color=line.get_color())
         for ax in (axes[1, 0], axes[1, 1]):
             ax.set_xlim(-5, 5)
             ax.set_xlabel("Frequency (MHz)", fontsize=13)
             ax.minorticks_on()
-        axes[1, 0].set_title(r"$\Delta$Re / $\Delta$Im vs 0-field", fontsize=13)
+        axes[1, 0].set_title(r"$\Delta$Re / $\Delta$Im vs 0-field (supplementary)", fontsize=13)
         axes[1, 1].set_title(r"$|F(B)-F(0)|$ ($\blacktriangledown$ peaks)", fontsize=13)
         pf.place_legend(axes[1, 0], fontsize=8)
         pf.place_legend(axes[1, 1], fontsize=8)
-        # B inference from the Δ-peak frequency (left axis) and the integrated change (right axis)
-        ax_pk = axes[1, 2]
-        ax_pk.plot(bs, fpeaks, "o", ms=8, color=pf.theme_tune("mediumpurple"))
-        if good_peak:
-            xx = np.linspace(bs.min(), bs.max(), 50)
-            ax_pk.plot(xx, slope_peak * xx + fpeak0, lw=2.5, color=pf.theme_tune("mediumpurple"),
-                       label=f"Δ-peak slope={slope_peak:.3g} MHz/G")
-            pf.place_legend(ax_pk, fontsize=8)
-        ax_pk.set_xlabel("B (G)", fontsize=13)
-        ax_pk.set_ylabel("Δ-peak freq (MHz)", color=pf.theme_tune("mediumpurple"), fontsize=12)
-        ax_pk.set_title("field from Δ-spectrum", fontsize=13)
-        ax_pk.minorticks_on()
-        ax_area = ax_pk.twinx()
-        ax_area.plot(bs, areas, "s", ms=7, color=pf.theme_tune("forestgreen"))
-        if good_area:
-            xx = np.linspace(bs.min(), bs.max(), 50)
-            ax_area.plot(xx, slope_area * xx + area0, lw=2.0, ls="--",
-                         color=pf.theme_tune("forestgreen"))
-        ax_area.set_ylabel(r"$\int|\Delta F|\,df$", color=pf.theme_tune("forestgreen"), fontsize=12)
-        fig.suptitle(f"Ramsey field sweep — {model_label}", fontsize=15)
+        b_inf = np.array([r["B_inferred"] for r in per_field])
+        axes[1, 2].plot(bs, bs, lw=2, color=pf.theme_tune("forestgreen"), label="B expected")
+        axes[1, 2].plot(bs, b_inf, "o", ms=9, color=pf.theme_tune("dodgerblue"),
+                        label=r"$B = 2\pi(f - f_0)/\mu_e$")
+        axes[1, 2].set_xlabel("B applied (G)", fontsize=13)
+        axes[1, 2].set_ylabel("B inferred (G)", fontsize=13)
+        axes[1, 2].set_title("field inference (fixed drive)", fontsize=13)
+        axes[1, 2].minorticks_on()
+        pf.place_legend(axes[1, 2], fontsize=9)
+        mode = "retracked drive — negative control" if retracked else "fixed drive"
+        fig.suptitle(f"Ramsey field sweep — {model_label} ({mode})", fontsize=15)
         fig.tight_layout(rect=(0, 0, 1, 0.95))
         return fig
     fig = save_both_themes(build, save_as) if save_as else build()
@@ -835,25 +867,31 @@ def plot_benchmark_result(data: dict, save_as: str | None = "benchmark.png"):
 
 
 def _spin_echo_candidates(t, y):
-    """(name, func, param_names, guess) candidates for an echo decay: pure/stretched exponential
-    plus damped oscillations (the echo can show small fringes). Seeds ``tau`` from ``T2_GS`` and any
-    oscillation from the FFT peak (fallback ~1 MHz)."""
-    amp = (np.max(y) - np.min(y)) / 2 or 1.0
-    off = (np.max(y) + np.min(y)) / 2
-    om0 = _fringe_frequency_guess(t, y) or (2 * np.pi)
+    """(name, func, param_names, guess) candidates for a Hahn-echo decay.
+
+    Physical models (see ``wiki/hahn-echo-analysis.md``): the stretched-exponential envelope
+    (:func:`echo_decay`, Barry 2020 Eq. (13)) with a plain exponential as the p = 1 null
+    model, plus the ESEEM-modulated form (:func:`eseem_echo`, Rowan-Hahn-Mims 1965) whose
+    modulation frequency seeds from the FFT peak. ``T2`` seeds from the Lindblad ``T2_GS``."""
+    amp = (np.max(y) - np.min(y)) or 1.0
+    off = float(np.min(y))
+    om0 = _fringe_frequency_guess(t, y)
+    f_m0 = om0 / (2 * np.pi) if om0 else 0.5
     return [
+        ("echo_decay", echo_decay, ["A", "B", "T2", "p"], [off, amp, T2_GS, 1.0]),
+        ("eseem_echo", eseem_echo, ["A", "A_m", "t_m", "f_m", "phi", "T2", "p"],
+         [amp, 0.1 * amp, T2_GS, f_m0, 0.0, T2_GS, 1.0]),
         ("expo", expo, ["A", "tau", "D"], [amp, T2_GS, off]),
-        ("stretched_exp", stretched_exp, ["A", "tau", "beta", "D"], [amp, T2_GS, 1.0, off]),
-        ("damp_cos", damp_cos, ["A", "om", "phi", "tau", "D"], [amp, om0, np.pi / 2, T2_GS, off]),
-        ("damp_sin", damp_sin, ["A", "om", "phi", "tau", "D"], [amp, om0, 0.0, T2_GS, off]),
     ]
 
 
 def plot_spin_echo_result(data: dict, fit: bool = True, save_as: str | None = "spin_echo.png"):
-    """Hahn-echo decay vs total echo time per model. With ``fit=True`` a best-of-many fit is run per
-    curve (expo / stretched-exp / damped cos / damped sin) and the lowest reduced-chi-square model is
-    overlaid. The returned ``fits`` dict is ``{label: {"model", "r2", "params"}}`` — reported for
-    information only (echo physics interpretation pending). With ``fit=False`` the raw curves are
+    """Hahn-echo decay vs total echo time per model. With ``fit=True`` a best-of-many fit is run
+    per curve (stretched envelope / ESEEM-modulated / plain exponential; see
+    :func:`_spin_echo_candidates`) and the lowest reduced-chi-square model is overlaid. The
+    fitted ``T2`` compares directly to the Lindblad ``T2_GS`` — in these Markovian models the
+    echo cannot decay slower than that (``wiki/hahn-echo-analysis.md``). The returned ``fits``
+    dict is ``{label: {"model", "r2", "params"}}``. With ``fit=False`` the raw curves are
     plotted and only ``fig`` is returned."""
     fits: dict = {}
     t = np.asarray(data["echo_times"], dtype=float)
@@ -891,9 +929,9 @@ def plot_spin_echo_best_fits_result(data: dict, model_label: str, top_n: int = 2
                                     taylor_degree: int = 8,
                                     save_as: str | None = "spin_echo_best_fits.png"):
     """Spin-echo analogue of :func:`plot_ramsey_best_fits_result`: fit the echo decay for one model
-    with the echo candidate set (expo / stretched-exp / damped cos / damped sin), show the ``top_n``
-    best (lowest reduced chi-square) side by side, plus a final polynomial (truncated Taylor series)
-    panel. Returns ``(fig, ranked)``."""
+    with the echo candidate set (stretched envelope / ESEEM-modulated / plain exponential), show
+    the ``top_n`` best (lowest reduced chi-square) side by side, plus a final polynomial
+    (truncated Taylor series) panel. Returns ``(fig, ranked)``."""
     field = data["field"]
     drive = data.get("drive", P.D_GS - P.MU_E * field)
     t = np.asarray(data["echo_times"], dtype=float)
@@ -927,12 +965,18 @@ def plot_spin_echo_best_fits_result(data: dict, model_label: str, top_n: int = 2
 
 def plot_spin_echo_field_sweep_result(zero_data: dict, field_datas: dict, model_label: str,
                                       save_as: str | None = "spin_echo_field_sweep.png"):
-    """Spin-echo analogue of :func:`plot_ramsey_field_sweep_result`. T2 (the decay ``tau``) is the
-    echo observable and needs no 0-field comparison; any residual oscillation fringe is compared to
-    the 0-field reference via a fringe-vs-B linear fit (echo refocuses static dephasing, so the
-    fringe — and the slope — are expected to be ~0). Returns ``(fig, summary)`` with ``slope``,
-    ``slope_over_mu_e``, ``f0`` and a ``per_field`` list (``field``, ``tau``, ``f_fft``, ``f_fit``,
-    ``B_from_slope``, ``B_expected``)."""
+    """Echo observables vs magnetic field: T2 and (when present) the ESEEM modulation.
+
+    The echo refocuses static detunings, so unlike Ramsey it carries **no** fringe at the
+    electron detuning and no B can be inferred from a fringe slope. What remains per field
+    (see ``wiki/hahn-echo-analysis.md``): the decay time ``T2`` — in these Lindblad models
+    expected to stay at the Markovian ``T2_GS`` at every field — and, if the ESEEM candidate
+    wins the ranking with meaningful amplitude, the envelope-modulation frequency ``f_m``
+    (nuclear-transition scale, Rowan-Hahn-Mims 1965).
+
+    Returns ``(fig, summary)`` with a ``per_field`` list (``field``, ``T2``, ``p``, ``r2``,
+    ``best`` fit name, ``f_mod`` = ESEEM frequency or ``nan``, ``mod_depth`` =
+    ``|A_m/A|`` or ``nan``, ``f_fft``)."""
     def prep(d):
         t = np.asarray(d["echo_times"], dtype=float)
         y = np.real(np.asarray(d["signals"][model_label]))
@@ -943,38 +987,30 @@ def plot_spin_echo_field_sweep_result(zero_data: dict, field_datas: dict, model_
     for field, d in sorted(field_datas.items()):
         sig_list.append((float(field), *prep(d)))
 
-    pts = []
+    per_field = []
     for field, t, y in sig_list:
         ranked = pf.best_fit(t, y, _spin_echo_candidates(t, y))
         best = ranked[0] if ranked else None
-        tau = best["params"].get("tau", (float("nan"),))[0] if best else float("nan")
-        f_fit = float("nan")
+        row = {"field": field, "T2": float("nan"), "p": float("nan"), "r2": float("nan"),
+               "best": "—", "f_mod": float("nan"), "mod_depth": float("nan"),
+               "f_fft": _fringe_mhz(t, y)}
         if best:
-            for k in ("om", "om1"):
-                if k in best["params"]:
-                    f_fit = abs(best["params"][k][0]) / (2 * np.pi)
-                    break
-        diff = spectrum_difference(t0, y0, y)
-        pts.append((field, tau, _fringe_mhz(t, y), f_fit,
-                    diff["f_peakdiff"] if diff else float("nan"),
-                    diff["area_diff"] if diff else float("nan")))
+            params = best["params"]
+            row["best"], row["r2"] = best["name"], best["r2"]
+            t2_pair = params.get("T2") or params.get("tau")
+            row["T2"] = float(t2_pair[0]) if t2_pair else float("nan")
+            row["p"] = float(params["p"][0]) if "p" in params else float("nan")
+            if best["name"] == "eseem_echo":
+                row["f_mod"] = abs(float(params["f_m"][0]))
+                a, a_m = float(params["A"][0]), float(params["A_m"][0])
+                row["mod_depth"] = abs(a_m / a) if a else float("nan")
+        per_field.append(row)
+    summary = {"model": model_label, "t2_lindblad": float(T2_GS), "per_field": per_field}
 
-    bs = np.array([p[0] for p in pts])
-    fs = np.array([p[3] if np.isfinite(p[3]) else p[2] for p in pts])
-    mask = np.isfinite(fs)
-    slope, f0 = (np.polyfit(bs[mask], fs[mask], 1) if mask.sum() >= 2
-                 else (float("nan"), float("nan")))
-    good_slope = np.isfinite(slope) and slope != 0
-    per_field = []
-    for field, tau, f_fft, f_fit, f_peak, area in pts:
-        f_use = f_fit if np.isfinite(f_fit) else f_fft
-        b_slope = (f_use - f0) / slope if good_slope else float("nan")
-        per_field.append({"field": field, "tau": tau, "f_fft": f_fft, "f_fit": f_fit,
-                          "f_peakdiff": f_peak, "area_diff": area,
-                          "B_from_slope": b_slope, "B_expected": field})
-    summary = {"slope": float(slope), "f0": float(f0), "model": model_label,
-               "slope_over_mu_e": float(slope / P.MU_E) if good_slope else float("nan"),
-               "per_field": per_field}
+    bs = np.array([r["field"] for r in per_field])
+    t2s = np.array([r["T2"] for r in per_field])
+    fmods = np.array([r["f_mod"] for r in per_field])
+    depths = np.array([r["mod_depth"] for r in per_field])
 
     def build():
         fig, axes = plt.subplots(1, 3, figsize=(18, 5))
@@ -985,19 +1021,32 @@ def plot_spin_echo_field_sweep_result(zero_data: dict, field_datas: dict, model_
         axes[0].set_title("Echo decays", fontsize=14)
         axes[0].minorticks_on()
         pf.place_legend(axes[0], fontsize=9)
-        for field, t, y in sig_list:
-            pf.plot_fft(t, y, ax=axes[1], label=f"{field:.0f}G", lw=2, fontsize=14)
-        axes[1].set_title("FFTs", fontsize=14)
-        axes[2].plot(bs, fs, "o", ms=8, color=pf.theme_tune("dodgerblue"))
-        if good_slope:
-            xx = np.linspace(bs.min(), bs.max(), 50)
-            axes[2].plot(xx, slope * xx + f0, lw=2.5, color=pf.theme_tune("chocolate"),
-                         label=f"slope={slope:.3g} MHz/G")
-            pf.place_legend(axes[2], fontsize=10)
-        axes[2].set_xlabel("B (G)", fontsize=14)
-        axes[2].set_ylabel("fringe (MHz)", fontsize=14)
-        axes[2].set_title("fringe vs B (linear fit)", fontsize=14)
-        axes[2].minorticks_on()
+        axes[1].plot(bs, t2s, "o", ms=9, color=pf.theme_tune("dodgerblue"),
+                     label=r"fitted $T_2$")
+        axes[1].axhline(T2_GS, ls="--", lw=2, color=pf.theme_tune("forestgreen"),
+                        label=rf"Lindblad $T_2$ = {T2_GS:g} $\mu$s")
+        axes[1].set_xlabel("B (G)", fontsize=14)
+        axes[1].set_ylabel(r"$T_2$ ($\mu$s)", fontsize=14)
+        axes[1].set_title(r"$T_2$ vs B (echo cannot exceed Lindblad $T_2$)", fontsize=13)
+        axes[1].minorticks_on()
+        pf.place_legend(axes[1], fontsize=10)
+        ax_f = axes[2]
+        has_mod = np.isfinite(fmods).any()
+        if has_mod:
+            ax_f.plot(bs, fmods, "o", ms=9, color=pf.theme_tune("mediumpurple"),
+                      label=r"ESEEM $f_m$")
+            ax_d = ax_f.twinx()
+            ax_d.plot(bs, depths, "s", ms=7, color=pf.theme_tune("chocolate"))
+            ax_d.set_ylabel(r"modulation depth $|A_m/A|$",
+                            color=pf.theme_tune("chocolate"), fontsize=12)
+            pf.place_legend(ax_f, fontsize=10)
+        else:
+            ax_f.text(0.5, 0.5, "no ESEEM modulation resolved\n(best fits are pure decays)",
+                      ha="center", va="center", transform=ax_f.transAxes, fontsize=12)
+        ax_f.set_xlabel("B (G)", fontsize=14)
+        ax_f.set_ylabel(r"$f_m$ (MHz)", fontsize=14)
+        ax_f.set_title("echo envelope modulation (ESEEM)", fontsize=13)
+        ax_f.minorticks_on()
         fig.suptitle(f"Spin echo field sweep — {model_label}", fontsize=15)
         fig.tight_layout(rect=(0, 0, 1, 0.93))
         return fig

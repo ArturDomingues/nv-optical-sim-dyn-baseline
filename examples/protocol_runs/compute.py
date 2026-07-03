@@ -358,10 +358,12 @@ def compute_ramsey(model_labels: list[str], free_times: np.ndarray, field: float
     ``rabi`` overrides the Rabi frequency (pi/T2, 2pi/T2, 10pi/T2 variants).
 
     ``retrack_drive`` (default ``True``) sets the MW drive on resonance for the field
-    (``drive = D_GS - MU_E*field``); the fringe then sits at the hyperfine splitting and is ~field
-    independent. Set ``retrack_drive=False`` to **fix** the drive at the zero-field resonance
-    (``drive = D_GS``); the detuning is then ``MU_E*field`` so the fringe oscillates at ``MU_E*B`` and
-    the field is recoverable from a single spectrum (``B = f_fringe / MU_E``)."""
+    (``drive = D_GS - MU_E*field``); the fringe then sits at the (field-independent) hyperfine
+    detuning and carries no information about B. Set ``retrack_drive=False`` to **fix** the
+    drive at the zero-field resonance (``drive = D_GS``); the detuning is then ``MU_E*field``,
+    observable as a fringe at ``MU_E*B/2pi`` MHz (units convention — see
+    ``wiki/units-and-conventions.md``), so the field is recoverable from a single sweep via
+    :func:`core.protocols.analysis.field_from_fringe` (``B = 2pi*f_fringe/MU_E``)."""
     drive = (P.D_GS - P.MU_E * field) if retrack_drive else P.D_GS
     field_vec = B0(field, 0.0, 0.0)
     rabi = P.default_rabi if rabi is None else rabi

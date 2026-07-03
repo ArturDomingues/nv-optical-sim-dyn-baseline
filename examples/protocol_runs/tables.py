@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from core.constants import A_GS, A_PAR, D_GS, MU_E, T2_GS
+from core.constants import D_GS, MU_E, T2_GS
 
 
 def state_table_markdown(data: dict, decimals: int = 1) -> str:
@@ -75,21 +75,34 @@ def fit_comparison_table_markdown(title: str, rows: list[tuple[str, str, str, st
 # Physical meaning of each fit-model parameter (keyed by function name + param name), used to
 # annotate the fit tables. Falls back to "—" for unknown combinations.
 _PARAM_MEANING: dict[tuple[str, str], str] = {
+    ("ramsey_decay", "A"): "baseline offset",
+    ("ramsey_decay", "B"): "fringe amplitude (contrast)",
+    ("ramsey_decay", "T2s"): "$T_2^*$ dephasing time (µs)",
+    ("ramsey_decay", "f"): "fringe freq (MHz; drive–transition detuning /2π)",
+    ("ramsey_decay", "phi"): "phase offset",
+    ("two_cos_decay", "D"): "envelope baseline",
+    ("two_cos_decay", "a1"): "line-1 fringe amplitude",
+    ("two_cos_decay", "f1"): "line-1 fringe freq (MHz; detuning /2π)",
+    ("two_cos_decay", "a2"): "line-2 fringe amplitude",
+    ("two_cos_decay", "f2"): "line-2 fringe freq (MHz; detuning /2π)",
+    ("two_cos_decay", "T2s"): "$T_2^*$ dephasing time (µs)",
+    ("two_cos_decay", "p"): "stretch exponent (noise origin)",
+    ("echo_decay", "A"): "baseline offset",
+    ("echo_decay", "B"): "decay amplitude",
+    ("echo_decay", "T2"): "$T_2$ coherence time (µs)",
+    ("echo_decay", "p"): "stretch exponent (noise origin)",
+    ("eseem_echo", "A"): "unmodulated echo amplitude",
+    ("eseem_echo", "A_m"): "ESEEM modulation amplitude",
+    ("eseem_echo", "t_m"): "modulation damping time (µs)",
+    ("eseem_echo", "f_m"): "ESEEM modulation freq (MHz; nuclear-transition scale)",
+    ("eseem_echo", "phi"): "modulation phase",
+    ("eseem_echo", "T2"): "$T_2$ coherence time (µs)",
+    ("eseem_echo", "p"): "stretch exponent (noise origin)",
     ("damp_cos", "A"): "fringe amplitude (contrast)",
-    ("damp_cos", "om"): "fringe angular freq (rad/µs; hyperfine/detuning)",
+    ("damp_cos", "om"): "fringe angular freq (rad/µs = detuning in constant units)",
     ("damp_cos", "phi"): "phase offset",
     ("damp_cos", "tau"): "$T_2^*$ dephasing time (µs)",
     ("damp_cos", "D"): "baseline offset",
-    ("damp_sin", "A"): "fringe amplitude (contrast)",
-    ("damp_sin", "om"): "fringe angular freq (rad/µs; hyperfine/detuning)",
-    ("damp_sin", "phi"): "phase offset",
-    ("damp_sin", "tau"): "$T_2^*$ dephasing time (µs)",
-    ("damp_sin", "D"): "baseline offset",
-    ("beat2", "A"): "beat amplitude",
-    ("beat2", "om1"): "beat angular freq 1 (rad/µs)",
-    ("beat2", "om2"): "beat angular freq 2 (rad/µs)",
-    ("beat2", "tau"): "$T_2^*$ envelope time (µs)",
-    ("beat2", "D"): "baseline offset",
     ("expo", "A"): "amplitude",
     ("expo", "tau"): "decay time ($T_2$/$T_2^*$, µs)",
     ("expo", "D"): "baseline offset",
@@ -114,30 +127,36 @@ def _param_meaning(func: str, param: str) -> str:
     return _PARAM_MEANING.get((func, param), "—")
 
 
-def _ramsey_apar(model_label: str) -> float:
-    """Parallel hyperfine coupling (MHz) — expected Ramsey fringe at B=0 for the given model."""
-    return A_PAR[0] if model_label == "Duarte" else A_GS[0]
-
-
 def show_ramsey_table(data: dict, fits: dict, decimals: int = 4) -> None:
     """Render a Ramsey expected-vs-fitted parameter table inline (Markdown), mirroring
-    :func:`show_state_table`. Expected values are the simulation inputs (``B`` and ``f_res``=
-    ``MU_E*B`` and the Rabi frequency); calculated values come from ``fits[model]`` (``B_fit``,
-    ``f_res``, ``tau``). T2 has no simulation input (measured-only) so its Expected cell is ``—``.
-    """
+    :func:`show_state_table`. Expected fringe values come from the eigenvalue prediction
+    (:func:`core.protocols.analysis.expected_fringes`, already in the observable /2π
+    convention); calculated values come from ``fits[model]`` (``f_fringe``, ``tau``, and
+    ``B_fixed_drive`` — the latter only physically meaningful when the drive was fixed,
+    which the table states)."""
     from IPython.display import Markdown, display
 
+    from core.protocols.analysis import expected_fringes
+
     field, rabi = float(data["field"]), float(data["rabi"])
-    f_res_exp = MU_E * field
+    drive = float(data.get("drive", D_GS - MU_E * field))
+    retracked = bool(data.get("retrack_drive", True))
+    b_note = ("field estimate (drive retracked → not meaningful)" if retracked
+              else "field from fixed-drive detuning |om|/μₑ")
     rows = []
     for model, fit in fits.items():
-        rows.append((model, "B (G)", "applied static field",
-                     f"{field:.{decimals}g}", _fmt_pair(fit.get("B_fit"))))
-        rows.append((model, "f_res (MHz)", "fringe / resonant freq",
-                     f"{f_res_exp:.{decimals}g}", _fmt_pair(fit.get("f_res"))))
-        rows.append((model, r"$\Omega_r$ (MHz)", "Rabi frequency",
+        freqs, _ = expected_fringes(model, field, drive)
+        f_exp = f"{freqs[0]:.{decimals}g}" if freqs.size else "—"
+        if fit is None:
+            fit = {}
+        rows.append((model, "f_fringe (MHz)", "fringe = detuning/2π (eigenvalue prediction)",
+                     f_exp, _fmt_pair(fit.get("f_fringe"))))
+        rows.append((model, "B (G)", b_note,
+                     f"{field:.{decimals}g}" if not retracked else "—",
+                     _fmt_pair(fit.get("B_fixed_drive"))))
+        rows.append((model, r"$\Omega_r$ (rad/µs)", "angular Rabi frequency",
                      f"{rabi:.{decimals}g}", "—"))
-        rows.append((model, r"$T_2^*$ ($\mu$s)", "dephasing time",
+        rows.append((model, r"$T_2^*$ ($\mu$s)", "dephasing time (Lindblad $T_2$)",
                      f"{T2_GS:.{decimals}g}", _fmt_pair(fit.get("tau"))))
     display(Markdown(fit_comparison_table_markdown("Ramsey — expected vs fitted", rows)))
 
@@ -145,17 +164,21 @@ def show_ramsey_table(data: dict, fits: dict, decimals: int = 4) -> None:
 def show_ramsey_fit_table(data: dict, model_label: str, ranked: list, top_n: int = 2,
                           decimals: int = 4) -> None:
     """Render, for one model, a per-candidate Ramsey fit table (the ``top_n`` best from
-    :func:`plot_ramsey_best_fits_result`'s ``ranked``): each candidate function's fitted params with
-    Expected (fringe ``om`` → ``2*pi*A_parallel`` for HF / ``2*pi*MU_E*B``; ``tau`` → ``T2_GS``;
-    others ``—``) vs Calculated, plus an R² row. Mirrors :func:`show_state_table` (Markdown)."""
+    :func:`plot_ramsey_best_fits_result`'s ``ranked``): each candidate function's fitted
+    params with Expected values (fringes ``f``/``f1``/``f2`` from the eigenvalue prediction
+    of :func:`core.protocols.analysis.expected_fringes`; decay times from ``T2_GS``; others
+    ``—``) vs Calculated, plus an R² row. Mirrors :func:`show_state_table` (Markdown)."""
     from IPython.display import Markdown, display
 
+    from core.protocols.analysis import expected_fringes
+
     field = float(data["field"])
-    has_hf = bool(data["signals"][model_label]["has_hyperfine"])
-    apar = _ramsey_apar(model_label)
-    om_exp = 2 * np.pi * (apar if has_hf else MU_E * field)
-    expected = {"om": f"{om_exp:.{decimals}g}", "om1": f"{om_exp:.{decimals}g}",
-                "tau": f"{T2_GS:.{decimals}g}"}
+    drive = float(data.get("drive", D_GS - MU_E * field))
+    freqs, _ = expected_fringes(model_label, field, drive)
+    f1 = f"{freqs[0]:.{decimals}g}" if freqs.size else "—"
+    f2 = f"{freqs[1]:.{decimals}g}" if freqs.size > 1 else f1
+    expected = {"f": f1, "f1": f1, "f2": f2,
+                "T2s": f"{T2_GS:.{decimals}g}", "tau": f"{T2_GS:.{decimals}g}"}
     rows = []
     for r in ranked[:top_n]:
         for p in r["param_names"]:
@@ -188,10 +211,10 @@ def show_odmr_fit_table(data: dict, fits: dict, decimals: int = 5) -> None:
 
 
 def show_spin_echo_table(data: dict, fits: dict, decimals: int = 4) -> None:
-    """Render the spin-echo best-fit summary inline (Markdown): per model the winning function, R²
-    and its fitted params (``tau`` shown against the expected ``T2_GS``, other params ``—``).
-    Informational only — the echo physics interpretation is pending (the user will choose what to
-    extract once the technique is settled)."""
+    """Render the spin-echo best-fit summary inline (Markdown): per model the winning function,
+    R² and its fitted params. Decay times (``T2``/``tau``) are compared against the Lindblad
+    ``T2_GS`` — the echo cannot exceed it under Markovian dephasing (see
+    ``wiki/hahn-echo-analysis.md``); other params have no simulation input (``—``)."""
     from IPython.display import Markdown, display
 
     rows = []
@@ -200,9 +223,9 @@ def show_spin_echo_table(data: dict, fits: dict, decimals: int = 4) -> None:
         rows.append((model, "model", "winning fit function", "—", name))
         rows.append((model, "$R^2$", "goodness of fit", "—", f"{fit.get('r2', float('nan')):.4f}"))
         for p, pair in fit.get("params", {}).items():
-            expected = f"{T2_GS:.{decimals}g}" if p == "tau" else "—"
+            expected = f"{T2_GS:.{decimals}g}" if p in ("tau", "T2") else "—"
             rows.append((model, p, _param_meaning(name, p), expected, _fmt_pair(pair)))
-    title = "Spin echo — best-fit summary (informational; interpretation pending)"
+    title = "Spin echo — best-fit summary ($T_2$ expected at the Lindblad limit)"
     display(Markdown(fit_comparison_table_markdown(title, rows)))
 
 
@@ -219,11 +242,11 @@ def show_spin_echo_fit_table(data: dict, model_label: str, ranked: list, top_n: 
                              decimals: int = 4) -> None:
     """Per-model spin-echo best-fit table (the ``top_n`` candidates from
     :func:`plot_spin_echo_best_fits_result`): each function's params (with physical meaning),
-    Expected (``tau`` → ``T2_GS``; others ``—``) vs Calculated, plus R². Informational only."""
+    Expected (``T2``/``tau`` → the Lindblad ``T2_GS``; others ``—``) vs Calculated, plus R²."""
     from IPython.display import Markdown, display
 
     field = float(data["field"])
-    expected = {"tau": f"{T2_GS:.{decimals}g}"}
+    expected = {"tau": f"{T2_GS:.{decimals}g}", "T2": f"{T2_GS:.{decimals}g}"}
     rows = []
     for r in ranked[:top_n]:
         for p in r["param_names"]:
@@ -236,35 +259,30 @@ def show_spin_echo_fit_table(data: dict, model_label: str, ranked: list, top_n: 
 
 def show_ramsey_field_table(summary: dict, model_label: str | None = None,
                             decimals: int = 4) -> None:
-    """Render the Ramsey 0-vs-field inference table from
-    :func:`plot_ramsey_field_sweep_result`'s ``summary``: per field the fringe (FFT and fit) and the
-    field inferred from the empirical fringe-vs-B slope, vs the expected field; plus the measured
-    slope and the proportionality constant ``slope/μₑ``."""
+    """Render the Ramsey field-inference table from :func:`plot_ramsey_field_sweep_result`'s
+    ``summary``: per field the fringe (FFT and fit) and the field inferred from the exact
+    fixed-drive relation ``B = 2π(f − f₀)/μₑ``, vs the applied field; plus the fringe-vs-B
+    linear-fit slope as a consistency check against the parameter-free theory slope
+    ``μₑ/2π`` (``slope_ratio ≈ 1``). With retracked-drive data (negative control) the
+    inferred fields are meaningless by construction and the title says so."""
     from IPython.display import Markdown, display
 
+    retracked = bool(summary.get("retrack_drive", True))
     rows = []
     for r in summary["per_field"]:
         lbl = f"{r['field']:.0f} G"
         rows.append((lbl, "fringe FFT (MHz)", "FFT-peak fringe", "—", _num(r.get("f_fft"))))
-        rows.append((lbl, "fringe fit (MHz)", "best-fit fringe", "—", _num(r.get("f_fit"))))
-        rows.append((lbl, "B (G)", r"field from fringe slope $(f-f_0)/$slope",
-                     _num(r.get("B_expected")), _num(r.get("B_from_slope"))))
-        rows.append((lbl, "Δ-peak (MHz)", "freq of max |F(B)-F(0)| (▼ on plot)",
-                     "—", _num(r.get("f_peakdiff"))))
-        rows.append((lbl, "B (G, from Δ-peak)", "field from Δ-peak-freq-vs-B slope",
-                     _num(r.get("B_expected")), _num(r.get("B_from_peakfreq"))))
-        rows.append((lbl, "∫|ΔF|", "integrated spectrum change vs 0-field", "—",
-                     _num(r.get("area_diff"))))
-        rows.append((lbl, "B (G, from area)", "field from ∫|ΔF|-vs-B slope",
-                     _num(r.get("B_expected")), _num(r.get("B_from_diff"))))
-    rows.append(("all", "slope (MHz/G)", "fringe-vs-B slope", "—", _num(summary.get("slope"))))
-    rows.append(("all", r"slope/$\mu_e$", "proportionality constant", "—",
-                 _num(summary.get("slope_over_mu_e"))))
-    rows.append(("all", "Δ-peak slope (MHz/G)", "Δ-peak-freq-vs-B slope", "—",
-                 _num(summary.get("slope_peak"))))
-    rows.append(("all", "slope_area (/G)", "spectral-change-vs-B slope", "—",
-                 _num(summary.get("slope_area"))))
-    title = f"Ramsey field inference{(' — ' + model_label) if model_label else ''} (fringe ∝ μₑB)"
+        rows.append((lbl, "fringe fit (MHz)", "best-fit fringe (detuning/2π)", "—",
+                     _num(r.get("f_fit"))))
+        rows.append((lbl, "B (G)", r"$B = 2\pi(f-f_0)/\mu_e$ (fixed drive)",
+                     _num(r.get("B_expected")), _num(r.get("B_inferred"))))
+    rows.append(("all", "slope (MHz/G)", "fringe-vs-B linear fit",
+                 _num(summary.get("theory_slope")), _num(summary.get("slope"))))
+    rows.append(("all", "slope ratio", r"fit slope / theory ($\mu_e/2\pi$); ≈1 confirms "
+                 "the detuning relation", "1", _num(summary.get("slope_ratio"))))
+    mode = " — retracked drive (negative control: B not recoverable)" if retracked else ""
+    title = (f"Ramsey field inference{(' — ' + model_label) if model_label else ''}"
+             f"{mode}")
     display(Markdown(fit_comparison_table_markdown(title, rows, first_col="Field")))
 
 
@@ -276,18 +294,20 @@ def show_ramsey_comparison_table(summary: dict, decimals: int = 4) -> None:
     from IPython.display import Markdown, display
 
     field = summary.get("field", float("nan"))
+    retracked = bool(summary.get("retrack_drive", True))
+    b_meaning = (r"field from $2\pi\Delta f/\mu_e$ (retracked drive → expected ~0: "
+                 "negative control)" if retracked
+                 else r"field from $2\pi\Delta f/\mu_e$ (fixed drive)")
     rows = [
         ("fringe", "f0 (MHz)", "0-field FFT-peak fringe", "—", _num(summary.get("f_zero"))),
         ("fringe", "fB (MHz)", "field FFT-peak fringe", "—", _num(summary.get("f_field"))),
         ("fringe", "Δf (MHz)", "fringe shift fB−f0", "—", _num(summary.get("delta_f"))),
-        ("fringe", "B (G)", r"field from $\Delta f/\mu_e$", _num(field),
-         _num(summary.get("B_inferred"))),
+        ("fringe", "B (G)", b_meaning, _num(field), _num(summary.get("B_inferred"))),
         ("spectrum", "Δ-peak (MHz)", "freq of max |F(B)−F(0)|", "—",
          _num(summary.get("f_peakdiff"))),
-        ("spectrum", "B (G, from Δ-peak)", "field from Δ-peak freq (assumes f≈μₑB; "
-         "needs a multi-field sweep for absolute B)", _num(field),
-         _num(summary.get("B_from_peakdiff"))),
-        ("spectrum", "∫|ΔF|", "integrated spectrum change (amplitude ∝ B)", "—",
+        ("spectrum", "B (G, from Δ-peak)", r"field from $2\pi f_{\Delta\rm peak}/\mu_e$ "
+         "(qualitative)", _num(field), _num(summary.get("B_from_peakdiff"))),
+        ("spectrum", "∫|ΔF|", "integrated spectrum change (grows with B)", "—",
          _num(summary.get("area_diff"))),
     ]
     title = f"Ramsey 0-vs-B comparison — {summary.get('model', '')} (actual B={field:.0f} G)"
@@ -296,24 +316,28 @@ def show_ramsey_comparison_table(summary: dict, decimals: int = 4) -> None:
 
 def show_spin_echo_field_table(summary: dict, model_label: str | None = None,
                                decimals: int = 4) -> None:
-    """Render the spin-echo 0-vs-field table from :func:`plot_spin_echo_field_sweep_result`. T2 (the
-    decay time) is the observable and needs **no** 0-field comparison; any oscillation fringe is
-    compared to the 0-field reference like Ramsey (field from the fringe-vs-B slope)."""
+    """Render the spin-echo observables-vs-field table from
+    :func:`plot_spin_echo_field_sweep_result`. The echo refocuses static detunings, so there
+    is no fringe-based field inference here (see ``wiki/hahn-echo-analysis.md``); per field
+    the table reports the winning fit, ``T2`` against the Lindblad ``T2_GS``, the stretch
+    exponent ``p`` and — when the ESEEM candidate wins — the envelope-modulation frequency
+    ``f_m`` and depth."""
     from IPython.display import Markdown, display
 
     rows = []
     for r in summary["per_field"]:
         lbl = f"{r['field']:.0f} G"
-        rows.append((lbl, r"$T_2$ ($\mu$s)", "decay time (no 0-field comparison needed)",
-                     f"{T2_GS:.{decimals}g}", _num(r.get("tau"))))
-        rows.append((lbl, "fringe fit (MHz)", "best-fit fringe (vs 0-field)", "—",
-                     _num(r.get("f_fit"))))
-        rows.append((lbl, "B (G)", r"field from slope $(f-f_0)/$slope",
-                     _num(r.get("B_expected")), _num(r.get("B_from_slope"))))
-        rows.append((lbl, "∫|ΔF|", "integrated spectrum change vs 0-field", "—",
-                     _num(r.get("area_diff"))))
-    rows.append(("all", "slope (MHz/G)", "fringe-vs-B slope", "—", _num(summary.get("slope"))))
-    title = f"Spin echo field inference{(' — ' + model_label) if model_label else ''}"
+        rows.append((lbl, "best fit", "winning candidate (reduced $\\chi^2$)", "—",
+                     str(r.get("best", "—"))))
+        rows.append((lbl, r"$T_2$ ($\mu$s)", "echo decay time (Lindblad limit)",
+                     f"{T2_GS:.{decimals}g}", _num(r.get("T2"))))
+        rows.append((lbl, "p", "stretch exponent", "1", _num(r.get("p"))))
+        rows.append((lbl, "$f_m$ (MHz)", "ESEEM modulation freq (nan = no modulation)",
+                     "—", _num(r.get("f_mod"))))
+        rows.append((lbl, "$|A_m/A|$", "ESEEM modulation depth", "—",
+                     _num(r.get("mod_depth"))))
+    title = (f"Spin echo vs field{(' — ' + model_label) if model_label else ''} "
+             "(no fringe-based B inference: static detunings are refocused)")
     display(Markdown(fit_comparison_table_markdown(title, rows, first_col="Field")))
 
 

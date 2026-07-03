@@ -59,8 +59,10 @@ def main() -> None:
     _do("odmr_contrast", lambda: E.compute_odmr_contrast(ALL_MODELS, n_points=6))
 
     _do("ramsey", lambda: E.compute_ramsey(ALL_MODELS, np.linspace(0.05, 5.0, 6)))
+    _do("ramsey_field_Doherty_b100", lambda: E.compute_ramsey(
+        ["Doherty"], np.linspace(0.05, 5.0, 6), field=100.0))
 
-    _do("spin_echo", lambda: E.compute_spin_echo(["no-HF"], np.linspace(0.05, 5.0, 6)))
+    _do("spin_echo_models", lambda: E.compute_spin_echo(ALL_MODELS, np.linspace(0.05, 5.0, 6)))
 
     _do("benchmark", lambda: E.compute_benchmark(ALL_MODELS, runs=1, repeats=1))
 
@@ -85,17 +87,25 @@ def main() -> None:
             _do(f"odmr_{_tag}_b{int(_b)}",
                 lambda b=_b, o=_om: E.compute_odmr(["no-HF"], field=b, rabi=o, n_points=8))
 
-    # Ramsey vs B and Rabi (no-HF, sparse)
-    for _tag, _om in (("piT2", np.pi / t2), ("2piT2", 2 * np.pi / t2), ("10piT2", 10 * np.pi / t2)):
-        for _b in (0.0, 100.0, 510.0, 1020.0):
-            _do(f"ramsey_{_tag}_b{int(_b)}",
+    # Ramsey grid vs B and Rabi (Tutorial 6 section 3; no-HF only at smoke size)
+    _rabis = (("default", None), ("piT2", np.pi / t2), ("2piT2", 2 * np.pi / t2),
+              ("10piT2", 10 * np.pi / t2))
+    for _tag, _om in _rabis:
+        for _b in (0.0, 90.0, 506.0, 1025.0):
+            _do(f"ramsey_grid_{_tag}_b{int(_b)}",
                 lambda b=_b, o=_om: E.compute_ramsey(
                     ["no-HF"], np.linspace(0.05, 5.0, 6), field=b, rabi=o))
 
-    # Spin echo vs B and Rabi (no-HF, sparse)
-    for _tag, _om in (("piT2", np.pi / t2), ("2piT2", 2 * np.pi / t2), ("10piT2", 10 * np.pi / t2)):
+    # Ramsey fixed-drive runs (Tutorial 6 sections 2c/3b field inference; no-HF)
+    for _b in (0.0, 1.0, 2.0, 3.0):
+        _do(f"ramsey_fixeddrive_noHF_b{int(_b)}",
+            lambda b=_b: E.compute_ramsey(
+                ["no-HF"], np.linspace(0.05, 5.0, 6), field=b, retrack_drive=False))
+
+    # Spin echo grid vs B and Rabi (Tutorial 7 section 2b; no-HF only at smoke size)
+    for _tag, _om in _rabis:
         for _b in (0.0, 90.0, 506.0, 1025.0):
-            _do(f"spin_echo_{_tag}_b{int(_b)}",
+            _do(f"spin_echo_grid_{_tag}_b{int(_b)}",
                 lambda b=_b, o=_om: E.compute_spin_echo(
                     ["no-HF"], np.linspace(0.05, 5.0, 6), field=b, rabi=o))
 
