@@ -364,6 +364,33 @@ def show_odmr_field_table(field: float, fits: dict, decimals: int = 5) -> None:
         f"ODMR field from dip split (B={field:.0f} G)", rows, first_col="Lineshape")))
 
 
+def show_benchmark_maps_table(data: dict) -> None:
+    """Render the QuTiP map-backend timings (:func:`compute_benchmark_maps`) as a Markdown
+    table: mean ± std per backend, speed-up vs ``serial_map``, and the platform (the winner
+    is platform-dependent — fork vs spawn vs MPI setup)."""
+    from IPython.display import Markdown, display
+
+    serial = data["results"].get("serial_map", {})
+    serial_mean = serial.get("mean")
+    headers = ["Map backend", "Time (s)", "Speed-up vs serial_map"]
+    lines = [f"**QuTiP map backends — platform: {data.get('platform_system', '?')}** "
+             f"(`{data.get('platform', '?')}`)  ",
+             f"model={data.get('model', '?')}, runs={data.get('runs', '?')}, "
+             f"repeats={data.get('repeats', '?')}",
+             "",
+             "| " + " | ".join(headers) + " |",
+             "| " + " | ".join(["---"] * len(headers)) + " |"]
+    for name in data["maps"]:
+        r = data["results"].get(name, {})
+        if "mean" in r:
+            t = f"{r['mean']:.3f} ± {r['std']:.3f}"
+            sp = f"{serial_mean / r['mean']:.2f}×" if serial_mean and r["mean"] else "—"
+        else:
+            t, sp = f"unavailable ({r.get('error', '?')})", "—"
+        lines.append("| " + " | ".join([f"`{name}`", t, sp]) + " |")
+    display(Markdown("\n".join(lines)))
+
+
 def show_benchmark_table(data: dict) -> None:
     """Render the benchmark timings as a Markdown table (serial vs parallel mean ± std, and the
     parallel speed-up) instead of plain printed text, with the platform the timings were produced on.
@@ -373,7 +400,7 @@ def show_benchmark_table(data: dict) -> None:
     system = data.get("platform_system", "unknown")
     plat = data.get("platform", "unknown")
     levels = {"no-HF": "7-level", "Doherty": "14-level", "Duarte": "14-level",
-              "Magaletti": "14-level"}
+              "Magaletti": "14-level", "Doherty x2pi": "14-level"}
     headers = ["Model", "Levels", "Serial (s)", "Parallel (s)", "Speed-up"]
     lines = [f"**Benchmark timings — platform: {system}** (`{plat}`)  ",
              f"runs={data.get('runs', '?')}, repeats={data.get('repeats', '?')}",

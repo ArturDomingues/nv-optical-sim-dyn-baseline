@@ -7,7 +7,7 @@ import numpy as np
 
 import core.plot_funcs as pf
 from core import protocols as P
-from core.constants import A_GS, T2_GS
+from core.constants import A_GS, D_ES, T2_GS
 from core.plot_funcs.spectra import (
     _decay_time_guess,
     _fringe_frequency_guess,
@@ -494,6 +494,225 @@ def plot_odmr_2pi_comparison_result(data: dict,
         return fig
     fig = save_both_themes(build, save_as) if save_as else build()
     return fig, summary
+
+
+_2PI_STYLE = {"current": ("dodgerblue", "-", "current convention"),
+              "2pi": ("chocolate", "--", r"static $H \times 2\pi$ (what-if)")}
+
+
+def plot_benchmark_maps_result(data: dict, save_as: str | None = "benchmark_maps.png"):
+    """Bar chart of the QuTiP map-backend timings (:func:`compute_benchmark_maps`): mean ±
+    std per backend; unavailable backends (e.g. ``mpi_pmap`` without ``mpi4py``) are drawn
+    as empty slots labeled with the reason."""
+    names = data["maps"]
+
+    def build():
+        fig, ax = plt.subplots(figsize=(10, 6))
+        x = np.arange(len(names))
+        for xi, name in zip(x, names):
+            r = data["results"].get(name, {})
+            if "mean" in r:
+                ax.bar(xi, r["mean"], yerr=r["std"], width=0.6, capsize=5,
+                       color=pf.theme_tune("dodgerblue"))
+                ax.text(xi, r["mean"], f" {r['mean']:.2f}s", ha="center", va="bottom",
+                        fontsize=10)
+            else:
+                ax.text(xi, 0, "unavailable", ha="center", va="bottom", rotation=90,
+                        fontsize=10, color="grey")
+        ax.set_xticks(x, names, fontsize=11)
+        ax.set_ylabel(f"time for {data['runs']} sequences (s)", fontsize=14)
+        ax.set_title(f"QuTiP map backends — {data['model']} model, "
+                     f"{data['platform_system']}", fontsize=14)
+        ax.minorticks_on()
+        return fig
+    return save_both_themes(build, save_as) if save_as else build()
+
+
+def plot_populations_2pi_comparison_result(
+        data: dict, save_as: str | None = "populations_2pi_doherty.png"):
+    """Population dynamics, current vs 2pi convention (Doherty), 1x2 panels sharing y.
+
+    Each panel shows the ground-triplet populations (m_s = 0, -1, +1) and the excited-state
+    sum (the PL) vs time, with the segment boundaries (Laser | Free | MW | Laser) marked.
+    The Laser/ISC segments are rate-driven and nearly identical; the MW segment differs
+    through the convention-scaled hyperfine detunings (``wiki/units-and-conventions.md``).
+    """
+    t = np.asarray(data["times"], dtype=float)
+    curves = [(0, r"$m_s{=}0$", "dodgerblue"), (1, r"$m_s{=}{-}1$", "chocolate"),
+              (2, r"$m_s{=}{+}1$", "forestgreen")]
+
+    def build():
+        fig, axes = plt.subplots(1, 2, figsize=(15, 5.5), sharey=True)
+        for ax, tag in zip(axes, ("current", "2pi")):
+            pops = np.asarray(data["populations"][tag])
+            for k, lbl, color in curves:
+                ax.plot(t, pops[k], lw=2, color=pf.theme_tune(color), label=lbl)
+            ax.plot(t, pops[3] + pops[4] + pops[5], lw=2, ls=":",
+                    color=pf.theme_tune("mediumpurple"), label="ES sum (PL)")
+            for x in data["tis"][1:]:
+                ax.axvline(x, ls="dotted", color="grey", lw=1.2)
+            ax.set_xlabel(r"t ($\mu$s)", fontsize=14)
+            ax.set_title(_2PI_STYLE[tag][2], fontsize=14)
+            ax.minorticks_on()
+            pf.place_legend(ax, fontsize=10)
+        axes[0].set_ylabel("population", fontsize=14)
+        fig.suptitle(f"Populations — units convention comparison (Doherty, "
+                     f"B={data['field']:.0f} G)", fontsize=15)
+        fig.tight_layout(rect=(0, 0, 1, 0.92))
+        return fig
+    return save_both_themes(build, save_as) if save_as else build()
+
+
+def plot_pl_2pi_comparison_result(data: dict, save_as: str | None = "pl_2pi_doherty.png"):
+    """Readout PL traces (bright m_s=0 / dark pi-pulsed) and contrast, current vs 2pi
+    (Doherty). Left: the four readout traces; right: the (s0, s1) references and derived
+    contrast per convention. Returns ``(fig, summary)`` with ``summary = data['contrast']``."""
+    t = np.asarray(data["times"], dtype=float)
+
+    def build():
+        fig, axes = plt.subplots(1, 2, figsize=(15, 5.5))
+        for tag in ("current", "2pi"):
+            color, ls, lbl = _2PI_STYLE[tag]
+            axes[0].plot(t, data["traces"][tag]["bright"], lw=2, ls=ls,
+                         color=pf.theme_tune(color), label=f"bright — {lbl}")
+            axes[0].plot(t, data["traces"][tag]["dark"], lw=2, ls=ls, alpha=0.55,
+                         color=pf.theme_tune(color), label=f"dark — {lbl}")
+        axes[0].set_xlabel(r"readout time ($\mu$s)", fontsize=14)
+        axes[0].set_ylabel("PL (a.u.)", fontsize=14)
+        axes[0].set_title("readout traces (bright vs dark)", fontsize=14)
+        axes[0].minorticks_on()
+        pf.place_legend(axes[0], fontsize=9)
+        tags = ["current", "2pi"]
+        x = np.arange(len(tags))
+        c_vals = [data["contrast"][tag]["C"] for tag in tags]
+        bars = axes[1].bar(x, c_vals, width=0.5,
+                           color=[pf.theme_tune(_2PI_STYLE[t_][0]) for t_ in tags])
+        for xi, tag, bar in zip(x, tags, bars):
+            c = data["contrast"][tag]
+            axes[1].text(xi, bar.get_height(), f"C={c['C']:.3f}\ns0={c['s0']:.3g}\ns1={c['s1']:.3g}",
+                         ha="center", va="bottom", fontsize=10)
+        axes[1].set_xticks(x, [_2PI_STYLE[t_][2] for t_ in tags], fontsize=11)
+        axes[1].set_ylabel(r"contrast $(s_0-s_1)/s_0$", fontsize=14)
+        axes[1].set_title("readout contrast", fontsize=14)
+        axes[1].minorticks_on()
+        fig.suptitle(f"Readout PL — units convention comparison (Doherty, "
+                     f"B={data['field']:.0f} G)", fontsize=15)
+        fig.tight_layout(rect=(0, 0, 1, 0.92))
+        return fig
+    fig = save_both_themes(build, save_as) if save_as else build()
+    return fig, data["contrast"]
+
+
+def plot_pl_vs_b_2pi_comparison_result(
+        data: dict, save_as: str | None = "pl_vs_b_2pi_doherty.png"):
+    """Steady-state PL vs B, current vs 2pi (Doherty), with the ESLAC (~D_ES/mu_e ~ 507 G)
+    and GSLAC (D_GS/mu_e = 1025 G) marked — the level-mixing features whose shape is
+    convention-sensitive (mixing gaps scale, optical rates do not)."""
+    fields = np.asarray(data["fields"], dtype=float)
+
+    def build():
+        fig, ax = plt.subplots(figsize=(11, 6))
+        for tag in ("current", "2pi"):
+            color, ls, lbl = _2PI_STYLE[tag]
+            ax.plot(fields, data["pl"][tag], lw=2.5, ls=ls, color=pf.theme_tune(color),
+                    label=lbl)
+        for x, name in ((D_ES / P.MU_E, "ESLAC"), (P.D_GS / P.MU_E, "GSLAC")):
+            if fields.min() <= x <= fields.max():
+                ax.axvline(x, ls="dotted", color="grey", lw=1.5)
+                ax.text(x, ax.get_ylim()[1], f" {name}", fontsize=10, color="grey",
+                        va="top")
+        ax.set_xlabel("B (G)", fontsize=15)
+        ax.set_ylabel("PL (a.u.)", fontsize=15)
+        ax.set_title("PL vs B — units convention comparison (Doherty)", fontsize=15)
+        ax.minorticks_on()
+        pf.place_legend(ax, fontsize=11)
+        return fig
+    return save_both_themes(build, save_as) if save_as else build()
+
+
+def plot_energy_levels_2pi_comparison_result(
+        data: dict, save_as: str | None = "energy_levels_2pi_doherty.png"):
+    """GS eigen-energies vs B: current convention (solid) vs eig(2pi*H)/2pi (dashed) —
+    they coincide to machine precision (``max_abs_diff`` in the title), the numerical proof
+    that level positions and every frequency-domain observable are convention-immune.
+    Returns ``(fig, summary)`` with the ``max_abs_diff``."""
+    fields = np.asarray(data["fields"], dtype=float)
+    summary = {"max_abs_diff": data["max_abs_diff"]}
+
+    def build():
+        fig, ax = plt.subplots(figsize=(11, 6))
+        n = data["gs_current"].shape[1]
+        for j in range(n):
+            ax.plot(fields, data["gs_current"][:, j], lw=2,
+                    color=pf.theme_tune(_LEVEL_PALETTE[j % len(_LEVEL_PALETTE)]),
+                    label="current" if j == 0 else None)
+            ax.plot(fields, data["gs_2pi"][:, j], lw=2.5, ls="--", alpha=0.7,
+                    color=pf.theme_tune("magenta"),
+                    label=r"eig$(2\pi H)/2\pi$" if j == 0 else None)
+        ax.set_xlabel("B (G)", fontsize=15)
+        ax.set_ylabel("E (MHz)", fontsize=15)
+        ax.set_title("GS energy levels — convention invariance (Doherty)\n"
+                     rf"max $|\Delta E|$ = {data['max_abs_diff']:.2e} MHz", fontsize=14)
+        ax.minorticks_on()
+        pf.place_legend(ax, fontsize=11)
+        return fig
+    fig = save_both_themes(build, save_as) if save_as else build()
+    return fig, summary
+
+
+def _plot_coherence_2pi_comparison(t, signals, xlabel, title, save_as, expected=None):
+    """Shared builder for the Ramsey/echo convention comparisons: standardized signals
+    overlay + FFT overlay (with optional expected-frequency markers ``{label: freq}``)."""
+    t = np.asarray(t, dtype=float)
+
+    def build():
+        fig, axes = plt.subplots(1, 2, figsize=(15, 5.5))
+        for tag in ("current", "2pi"):
+            color, ls, lbl = _2PI_STYLE[tag]
+            axes[0].plot(t, stand(np.real(np.asarray(signals[tag]))), lw=2, ls=ls,
+                         color=pf.theme_tune(color), label=lbl)
+            pf.plot_fft(t, stand(np.real(np.asarray(signals[tag]))), ax=axes[1],
+                        label=lbl, lw=2, fontsize=13)
+        axes[0].set_xlabel(xlabel, fontsize=14)
+        axes[0].set_ylabel("contrast (standardized)", fontsize=14)
+        axes[0].minorticks_on()
+        pf.place_legend(axes[0], fontsize=10)
+        if expected:
+            for lbl, f in expected.items():
+                axes[1].axvline(f, ls="dotted", color="grey", lw=1.5)
+                axes[1].text(f, axes[1].get_ylim()[1], f" {lbl}", fontsize=9,
+                             color="grey", va="top", rotation=90)
+        axes[1].set_title("FFT", fontsize=14)
+        fig.suptitle(title, fontsize=15)
+        fig.tight_layout(rect=(0, 0, 1, 0.92))
+        return fig
+    return save_both_themes(build, save_as) if save_as else build()
+
+
+def plot_ramsey_2pi_comparison_result(
+        data: dict, save_as: str | None = "ramsey_2pi_doherty.png"):
+    """Ramsey signal + FFT, current vs 2pi (Doherty). The fringe moves from the observable
+    ``delta/2pi`` (current) to the physical ``delta`` (2pi-fixed) — markers show both
+    eigenvalue predictions — while the T2* envelope (Lindblad-side) is unchanged."""
+    freqs, _ = expected_fringes("Doherty", data["field"], data["drive"])
+    expected = {}
+    if freqs.size:
+        expected = {f"expected {freqs[0]:.3g}": float(freqs[0]),
+                    rf"$\times 2\pi$: {freqs[0] * 2 * np.pi:.3g}": float(freqs[0] * 2 * np.pi)}
+    return _plot_coherence_2pi_comparison(
+        data["free_times"], data["signals"], r"$\tau\ (\mu s)$",
+        f"Ramsey — units convention comparison (Doherty, B={data['field']:.0f} G)",
+        save_as, expected=expected)
+
+
+def plot_spin_echo_2pi_comparison_result(
+        data: dict, save_as: str | None = "spin_echo_2pi_doherty.png"):
+    """Hahn-echo signal + FFT, current vs 2pi (Doherty). The decay time is Lindblad-side and
+    must not change; any ESEEM modulation frequency scales by 2pi."""
+    return _plot_coherence_2pi_comparison(
+        data["echo_times"], data["signals"], r"echo time $2\tau$ ($\mu$s)",
+        f"Spin echo — units convention comparison (Doherty, B={data['field']:.0f} G)",
+        save_as)
 
 
 def plot_ramsey_result(data: dict, save_as: str | None = "ramsey.png"):

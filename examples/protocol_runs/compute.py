@@ -369,7 +369,8 @@ def compute_odmr_contrast(model_labels: list[str], field: float = P.odmr_field,
 
 def compute_ramsey(model_labels: list[str], free_times: np.ndarray, field: float = 0.0,
                    t_prepare: float = 10.0, t_wait: float = 1.0, t_readout: float = 6.0,
-                   rabi: float | None = None, retrack_drive: bool = True) -> dict:
+                   rabi: float | None = None, retrack_drive: bool = True,
+                   parallel: bool = True) -> dict:
     """Ramsey contrast-normalized signal vs interrogation time, for the given models.
     ``rabi`` overrides the Rabi frequency (pi/T2, 2pi/T2, 10pi/T2 variants).
 
@@ -393,7 +394,7 @@ def compute_ramsey(model_labels: list[str], free_times: np.ndarray, field: float
                                           P.default_pump_rate, P.ramsey_pump_rate, rabi)
         _, pl_signal, *_ = P.ramsey_sweep(t_prepare, t_wait, free_times, t_readout, model,
                                           state, exp_ops, field_vec, rabi,
-                                          P.default_pump_rate, drive)
+                                          P.default_pump_rate, drive, parallel=parallel)
         signals[label] = {"signal": np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1)),
                           "has_hyperfine": has_hf}
     return {"free_times": np.asarray(free_times), "field": field, "rabi": rabi,
@@ -537,7 +538,8 @@ def compute_benchmark(model_labels: list[str] | None = None, runs: int = 8, repe
 
 def compute_spin_echo(model_labels: list[str], echo_times: np.ndarray | None = None,
                       field: float = 0.0, t_prepare: float = 10.0, t_wait: float = 1.0,
-                      t_readout: float = 6.0, rabi: float | None = None) -> dict:
+                      t_readout: float = 6.0, rabi: float | None = None,
+                      parallel: bool = True) -> dict:
     """Hahn echo: contrast-normalized signal vs total echo time, per model. ``rabi`` overrides the
     Rabi frequency (pi/T2, 2pi/T2, 10pi/T2 variants), matching the Ramsey multi-Rabi sweeps."""
     if echo_times is None:
@@ -555,39 +557,42 @@ def compute_spin_echo(model_labels: list[str], echo_times: np.ndarray | None = N
                                           P.default_pump_rate, P.ramsey_pump_rate, rabi)
         _, pl_signal, *_ = P.spin_echo_sweep(t_prepare, t_wait, echo_times, t_readout, model,
                                              state, exp_ops, field_vec, rabi,
-                                             P.default_pump_rate, drive)
+                                             P.default_pump_rate, drive, parallel=parallel)
         signals[label] = np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1))
     return {"echo_times": np.asarray(echo_times), "field": field, "rabi": rabi,
             "drive": float(drive), "signals": signals}
 
 
-def _doherty_2pi_dynamics(k_index: int = K_IND):
+def dynamics_doh_2pi(dt, init_state, b=None, om_r=0.0, om=None, p=0.0, w_p=0.0,
+                     k_index: int = K_IND, ti: float = 0.0, mode: str = "Free",
+                     progress_bar: str = "OFF", i: int = 0):
     """Doherty dynamics with the *static* Hamiltonian (and the drive frequency) scaled by 2pi.
 
-    What-if variant for the Tutorial 5 appendix on the units convention
+    What-if variant for the per-tutorial units-convention appendices
     (``wiki/units-and-conventions.md``): QuTiP expects angular frequencies, so a fully
     physical model needs the static linear-MHz constants multiplied by 2pi. The drive
     *coupling* ``om_r`` is already angular and every Lindblad rate is already a linear
-    us^-1 rate, so both stay untouched. The shipped ``core.models`` keep the documented
-    convention — this wrapper exists only for the comparison and never replaces them.
+    us^-1 rate, so both stay untouched. Same keyword API as ``dynamics_doh_hf``; top-level
+    (not a closure) so loky can pickle it for parallel sweeps. The shipped ``core.models``
+    keep the documented convention — this variant exists only for the comparisons and never
+    replaces them.
     """
     two_pi = 2 * np.pi
+    drive_on = mode in ("MW", "Laser-MW")
+    pump_on = mode in ("Laser", "Laser-MW")
+    ham = H_doh_hf(b, om_r if drive_on else 0.0)
+    ham = [two_pi * ham[0], two_pi * ham[1], *ham[2:]]  # NV static + nuclear Zeeman terms
+    c_ops = L_doh_hf(w_p if pump_on else 0.0, k_index=k_index)
+    t_bins = 1000 if dt <= 5 else 5000
+    tf = ti + dt
+    result = qt.mesolve(ham, init_state, np.linspace(ti, tf, t_bins + 1), c_ops,
+                        args={"w": two_pi * (om if om is not None else 0.0), "p": p},
+                        options={"store_states": True})
+    return tf, result
 
-    def dyn(dt, init_state, b=None, om_r=0.0, om=None, p=0.0, w_p=0.0,
-            k_index=k_index, ti=0.0, mode="Free", progress_bar="OFF", i=0):
-        drive_on = mode in ("MW", "Laser-MW")
-        pump_on = mode in ("Laser", "Laser-MW")
-        ham = H_doh_hf(b, om_r if drive_on else 0.0)
-        ham = [two_pi * ham[0], two_pi * ham[1], *ham[2:]]  # NV static + nuclear Zeeman terms
-        c_ops = L_doh_hf(w_p if pump_on else 0.0, k_index=k_index)
-        t_bins = 1000 if dt <= 5 else 5000
-        tf = ti + dt
-        result = qt.mesolve(ham, init_state, np.linspace(ti, tf, t_bins + 1), c_ops,
-                            args={"w": two_pi * (om if om is not None else 0.0), "p": p},
-                            options={"store_states": True})
-        return tf, result
 
-    return dyn
+# Convention pair used by every per-tutorial 2pi-comparison appendix (Doherty only).
+_2PI_CONVENTIONS = (("current", dynamics_doh_hf), ("2pi", dynamics_doh_2pi))
 
 
 def compute_odmr_2pi_comparison(field: float = 100.0, span: float = 5.0, n_points: int = 41,
@@ -636,7 +641,7 @@ def compute_odmr_2pi_comparison(field: float = 100.0, span: float = 5.0, n_point
         return pl
 
     models = {"current": partial(dynamics_doh_hf, k_index=k_index),
-              "2pi": _doherty_2pi_dynamics(k_index)}
+              "2pi": partial(dynamics_doh_2pi, k_index=k_index)}
     curves = {}
     for tag, model in models.items():
         curves[f"cw_{tag}"] = np.array(
@@ -645,6 +650,283 @@ def compute_odmr_2pi_comparison(field: float = 100.0, span: float = 5.0, n_point
             [pulsed_point(model, w) for w in tqdm(freqs, desc=f"pulsed ODMR [{tag}]")])
     return {"mw_frequencies": freqs, "f0": float(f0), "field": float(field),
             "rabi": float(rabi), "curves": curves}
+
+
+def compute_populations_2pi_comparison(field: float = 100.0, t_prepare: float = 10.0,
+                                       t_wait: float = 1.0, mw_time: float = 5.0,
+                                       t_readout: float = 6.0) -> dict:
+    """Population dynamics (Laser -> Free -> MW -> Laser), Doherty: current convention vs 2pi.
+
+    Laser/ISC segments are rate-driven and barely change; the MW segment differs because the
+    hyperfine detunings scale with the convention (±A_par/2 vs ±2pi*A_par/2 against the same
+    angular Rabi Omega_r) — see ``wiki/units-and-conventions.md``. Returns ``{times, tis, tfs,
+    populations: {current, 2pi}}`` with populations shaped ``(len(exp_ops), n_times)``.
+    """
+    exp_ops = measurement_operators(True)
+    drive = P.D_GS - P.MU_E * field
+    rabi = P.odmr_rabi
+    field_vec = B0(field, 0.0, 0.0)
+    segments = [(t_prepare, "Laser", P.odmr_pump_rate), (t_wait, "Free", 0.0),
+                (mw_time, "MW", 0.0), (t_readout, "Laser", P.odmr_pump_rate)]
+    populations, times, tis, tfs = {}, None, [], []
+    for tag, model in _2PI_CONVENTIONS:
+        state = initial_state(True)
+        results, tis, tfs = [], [], []
+        ti = 0.0
+        for duration, mode, pump in tqdm(segments, desc=f"populations [{tag}]"):
+            tis.append(ti)
+            tf, result = model(duration, state, b=field_vec, om_r=rabi, om=drive, w_p=pump,
+                               ti=ti, mode=mode, progress_bar="OFF")
+            results.append(result)
+            state = result.states[-1]
+            tfs.append(tf)
+            ti = tf
+        populations[tag] = np.real(np.array(
+            [np.concatenate([qt.expect(op, res.states) for res in results]) for op in exp_ops]))
+        times = np.concatenate([res.times for res in results])
+    return {"times": times, "tis": np.asarray(tis), "tfs": np.asarray(tfs),
+            "populations": populations, "field": float(field), "rabi": float(rabi)}
+
+
+def compute_pl_2pi_comparison(field: float = 100.0, laser_time: float = 10.0) -> dict:
+    """Readout PL traces and contrast, Doherty: current convention vs 2pi.
+
+    Per convention: prepare with a laser pulse, then read the PL trace of the bright state
+    (m_s = 0, no MW) and of the dark state (after a pi pulse), mirroring the
+    :func:`core.protocols.readout_contrast` sequence; also report its ``(s0, s1)`` references
+    and the derived contrast ``(s0 - s1)/s0``. Returns ``{times, traces{conv: {bright, dark}},
+    contrast{conv: {s0, s1, C}}}``.
+    """
+    exp_ops = measurement_operators(True)
+    pl_op = exp_ops[3] + exp_ops[4] + exp_ops[5]
+    drive = P.D_GS - P.MU_E * field
+    rabi = P.odmr_rabi
+    field_vec = B0(field, 0.0, 0.0)
+    pump = P.odmr_pump_rate
+    traces, contrast, times = {}, {}, None
+    for tag, model in _2PI_CONVENTIONS:
+        # bright: laser prep -> free -> readout laser (trace)
+        state = initial_state(True)
+        ti = 0.0
+        for dt, mode, w in [(laser_time, "Laser", pump), (1.0, "Free", 0.0)]:
+            ti, res = model(dt, state, b=field_vec, om_r=rabi, om=drive, w_p=w,
+                            ti=ti, mode=mode, progress_bar="OFF")
+            state = res.states[-1]
+        prepared, t_prep = state, ti
+        _, res = model(laser_time, prepared, b=field_vec, om_r=rabi, om=drive, w_p=pump,
+                       ti=t_prep, mode="Laser", progress_bar="OFF")
+        bright = np.real(qt.expect(pl_op, res.states))
+        times = np.asarray(res.times) - res.times[0]
+        # dark: pi pulse on the prepared state, then the same readout
+        ti2, res = model(np.pi / rabi, prepared, b=field_vec, om_r=rabi, om=drive, w_p=0.0,
+                         ti=t_prep, mode="MW", progress_bar="OFF")
+        _, res = model(laser_time, res.states[-1], b=field_vec, om_r=rabi, om=drive, w_p=pump,
+                       ti=ti2, mode="Laser", progress_bar="OFF")
+        dark = np.real(qt.expect(pl_op, res.states))
+        traces[tag] = {"bright": bright, "dark": dark}
+        s0, s1, _, _ = P.readout_contrast(model, initial_state(True), pl_op, field,
+                                          pump, pump, rabi)
+        s0, s1 = float(np.real(s0)), float(np.real(s1))
+        contrast[tag] = {"s0": s0, "s1": s1, "C": (s0 - s1) / s0 if s0 else float("nan")}
+    return {"times": times, "traces": traces, "contrast": contrast,
+            "field": float(field), "rabi": float(rabi)}
+
+
+def compute_pl_vs_b_2pi_comparison(fields: np.ndarray | None = None,
+                                   theta: float = 0.0, laser_time: float = 10.0,
+                                   free_time: float = 1.0, pump: float = 2.0) -> dict:
+    """Steady-state PL vs magnetic field, Doherty: current convention vs 2pi.
+
+    Same Laser -> Free -> Laser loop as :func:`compute_pl_vs_b`, run per convention. The
+    GSLAC/ESLAC PL features come from coherent level mixing competing with the (unchanged)
+    optical rates, so their shape is convention-sensitive. Returns ``{fields, pl{current,
+    2pi}}``. Heavy: ``2*len(fields)`` sequences of 3 solves each.
+    """
+    if fields is None:
+        fields = np.arange(0.0, 1301.0, 20.0)
+    rabi = P.default_rabi
+    exp_ops = measurement_operators(True)
+    pl_op = exp_ops[3] + exp_ops[4] + exp_ops[5]
+    pl = {}
+    for tag, model in _2PI_CONVENTIONS:
+        vals = []
+        for b in tqdm(fields, desc=f"PL vs B [{tag}]"):
+            field_vec = B0(b, 0.0, theta)
+            drive = P.D_GS - P.MU_E * field_vec[2]
+            state = initial_state(True)
+            for dt, mode in [(laser_time, "Laser"), (free_time, "Free"), (laser_time, "Laser")]:
+                _, r = model(dt, state, b=field_vec, om_r=rabi, om=drive, w_p=pump,
+                             ti=0.0, mode=mode, progress_bar="OFF")
+                state = r.states[-1]
+            vals.append(float(np.real(qt.expect(pl_op, state))))
+        pl[tag] = np.asarray(vals)
+    return {"fields": np.asarray(fields), "pl": pl, "theta": float(theta)}
+
+
+def compute_energy_levels_2pi_comparison(fields: np.ndarray | None = None) -> dict:
+    """GS/ES eigen-energies vs field, Doherty: current convention vs eig(2pi*H)/2pi.
+
+    Eigenvalues are linear in H, so the two must agree to machine precision — the numerical
+    proof that frequency-domain observables (levels, ODMR dip positions) are immune to the
+    units convention. No mesolve; cheap. Returns both level sets + ``max_abs_diff`` (MHz).
+    """
+    if fields is None:
+        fields = np.linspace(0.0, 1500.0, 200)
+    idx = SUBSPACE_INDICES[True]
+    two_pi = 2 * np.pi
+    gs_cur, es_cur, gs_2pi, es_2pi = [], [], [], []
+    for field in tqdm(fields, desc="energy levels 2pi comparison"):
+        h = STATIC_HAMILTONIANS["Doherty"](B0(field, 0.0, 0.0)).full()
+        gs_cur.append(np.linalg.eigvalsh(h[np.ix_(idx["GS"], idx["GS"])]).real)
+        es_cur.append(np.linalg.eigvalsh(h[np.ix_(idx["ES"], idx["ES"])]).real)
+        h2 = two_pi * h
+        gs_2pi.append(np.linalg.eigvalsh(h2[np.ix_(idx["GS"], idx["GS"])]).real / two_pi)
+        es_2pi.append(np.linalg.eigvalsh(h2[np.ix_(idx["ES"], idx["ES"])]).real / two_pi)
+    gs_cur, es_cur = np.asarray(gs_cur), np.asarray(es_cur)
+    gs_2pi, es_2pi = np.asarray(gs_2pi), np.asarray(es_2pi)
+    max_diff = float(max(np.max(np.abs(gs_cur - gs_2pi)), np.max(np.abs(es_cur - es_2pi))))
+    return {"fields": np.asarray(fields), "gs_current": gs_cur, "es_current": es_cur,
+            "gs_2pi": gs_2pi, "es_2pi": es_2pi, "max_abs_diff": max_diff}
+
+
+def _benchmark_single_2pi(payload: tuple[str, float]) -> int:
+    """One laser->free->MW sequence with the 2pi-scaled Doherty model (top-level for loky)."""
+    _, field = payload
+    state = initial_state(True)
+    field_vec = B0(field, 0.0, 0.0)
+    drive = P.D_GS - P.MU_E * field
+    for dt, mode in [(10.0, "Laser"), (1.0, "Free"), (5.0, "MW")]:
+        _, r = dynamics_doh_2pi(dt, state, b=field_vec, om_r=P.default_rabi, om=drive,
+                                w_p=P.default_pump_rate, ti=0.0, mode=mode, progress_bar="OFF")
+        state = r.states[-1]
+    return 0
+
+
+def compute_benchmark_2pi_comparison(runs: int = 8, repeats: int = 5,
+                                     field: float = 100.0) -> dict:
+    """Benchmark timings, Doherty: current convention vs 2pi, serial and parallel (loky).
+
+    The 2pi-scaled Hamiltonian oscillates ~6x faster (2870 -> ~18050 rad/us), forcing finer
+    solver steps — this measures what a fully physical convention would cost. Output shape
+    matches :func:`compute_benchmark` so the same plot/table render it.
+    """
+    import platform as _platform
+    singles = {"Doherty": _benchmark_single, "Doherty x2pi": _benchmark_single_2pi}
+    results = {}
+    for label, single in tqdm(singles.items(), desc="benchmark 2pi"):
+        payloads = [("Doherty", field)] * runs
+        seq_times, par_times = [], []
+        for _ in tqdm(range(repeats), desc=f"  {label} repeats", leave=False):
+            t0 = time.perf_counter()
+            for pld in payloads:
+                single(pld)
+            seq_times.append(time.perf_counter() - t0)
+            t0 = time.perf_counter()
+            qt.loky_pmap(single, payloads, map_kw={"fail_fast": True})  # type: ignore
+            par_times.append(time.perf_counter() - t0)
+        results[label] = {
+            "seq_mean": float(np.mean(seq_times)), "seq_std": float(np.std(seq_times)),
+            "par_mean": float(np.mean(par_times)), "par_std": float(np.std(par_times)),
+        }
+    return {"labels": list(singles), "results": results, "runs": runs, "repeats": repeats,
+            "platform_system": _platform.system(), "platform": _platform.platform()}
+
+
+def compute_benchmark_maps(runs: int = 8, repeats: int = 5, field: float = 100.0,
+                           model_label: str = "no-HF") -> dict:
+    """Time the same batch of sequences through each QuTiP map backend.
+
+    Compares ``serial_map`` (plain loop), ``parallel_map`` (multiprocessing),
+    ``loky_pmap`` (loky worker pool — what the sweeps in this repo use) and ``mpi_pmap``
+    (MPI; needs the optional ``mpi4py`` and is reported as unavailable otherwise). Which
+    backend wins is platform-dependent (fork vs spawn, MPI setup), so run this on the target
+    machine and choose the sweep mode accordingly. The section-1 benchmark (serial loop vs
+    ``loky_pmap``) is the dissertation's and stays unchanged; this is a complementary extra.
+
+    Returns ``{maps, results{name: {mean, std} | {error}}, runs, repeats, model,
+    platform_system, platform}``.
+    """
+    import platform as _platform
+    payloads = [(model_label, field)] * runs
+    mappers = ["serial_map", "parallel_map", "loky_pmap", "mpi_pmap"]
+    results: dict[str, dict] = {}
+    for name in tqdm(mappers, desc="benchmark maps"):
+        mapper = getattr(qt, name, None)
+        if mapper is None:
+            results[name] = {"error": "not available in this qutip build"}
+            continue
+        times = []
+        try:
+            for _ in tqdm(range(repeats), desc=f"  {name} repeats", leave=False):
+                t0 = time.perf_counter()
+                mapper(_benchmark_single, payloads, map_kw={"fail_fast": True})
+                times.append(time.perf_counter() - t0)
+        except Exception as exc:  # e.g. mpi_pmap without mpi4py — report, keep going
+            results[name] = {"error": f"{type(exc).__name__}: {exc}"}
+            continue
+        results[name] = {"mean": float(np.mean(times)), "std": float(np.std(times))}
+    return {"maps": mappers, "results": results, "runs": runs, "repeats": repeats,
+            "model": model_label, "platform_system": _platform.system(),
+            "platform": _platform.platform()}
+
+
+def compute_ramsey_2pi_comparison(free_times: np.ndarray | None = None, field: float = 0.0,
+                                  t_prepare: float = 10.0, t_wait: float = 1.0,
+                                  t_readout: float = 6.0, parallel: bool = True) -> dict:
+    """Ramsey contrast signal, Doherty: current convention vs 2pi.
+
+    Same sequence and retracked drive for both; only the free-precession phase rate differs,
+    so the fringe moves from the observable ``delta/2pi`` (current) to the physical ``delta``
+    (2pi-fixed) while the T2* envelope (Lindblad-side) stays. Returns ``{free_times, field,
+    drive, rabi, signals{current, 2pi}}``. Heavy: one full sweep per convention.
+    """
+    if free_times is None:
+        free_times = np.linspace(0.05, 10.0, 200)
+    drive = P.D_GS - P.MU_E * field
+    field_vec = B0(field, 0.0, 0.0)
+    rabi = P.default_rabi
+    exp_ops = measurement_operators(True)
+    pl_op = exp_ops[3] + exp_ops[4] + exp_ops[5]
+    signals = {}
+    for tag, model in _2PI_CONVENTIONS:
+        state = initial_state(True)
+        s0, s1, _, _ = P.readout_contrast(model, state, pl_op, field,
+                                          P.default_pump_rate, P.ramsey_pump_rate, rabi)
+        _, pl_signal, *_ = P.ramsey_sweep(t_prepare, t_wait, free_times, t_readout, model,
+                                          state, exp_ops, field_vec, rabi,
+                                          P.default_pump_rate, drive, parallel=parallel)
+        signals[tag] = np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1))
+    return {"free_times": np.asarray(free_times), "field": float(field),
+            "drive": float(drive), "rabi": float(rabi), "signals": signals}
+
+
+def compute_spin_echo_2pi_comparison(echo_times: np.ndarray | None = None, field: float = 0.0,
+                                     t_prepare: float = 10.0, t_wait: float = 1.0,
+                                     t_readout: float = 6.0, parallel: bool = True) -> dict:
+    """Hahn-echo contrast signal, Doherty: current convention vs 2pi.
+
+    The decay time is Lindblad-side (unchanged); any ESEEM modulation frequency scales by
+    2pi. Returns ``{echo_times, field, drive, rabi, signals{current, 2pi}}``. Heavy: one full
+    sweep per convention.
+    """
+    if echo_times is None:
+        echo_times = np.linspace(0.05, 5.0, 200)
+    drive = P.D_GS - P.MU_E * field
+    field_vec = B0(field, 0.0, 0.0)
+    rabi = P.default_rabi
+    exp_ops = measurement_operators(True)
+    pl_op = exp_ops[3] + exp_ops[4] + exp_ops[5]
+    signals = {}
+    for tag, model in _2PI_CONVENTIONS:
+        state = initial_state(True)
+        s0, s1, _, _ = P.readout_contrast(model, state, pl_op, field,
+                                          P.default_pump_rate, P.ramsey_pump_rate, rabi)
+        _, pl_signal, *_ = P.spin_echo_sweep(t_prepare, t_wait, echo_times, t_readout, model,
+                                             state, exp_ops, field_vec, rabi,
+                                             P.default_pump_rate, drive, parallel=parallel)
+        signals[tag] = np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1))
+    return {"echo_times": np.asarray(echo_times), "field": float(field),
+            "drive": float(drive), "rabi": float(rabi), "signals": signals}
 
 
 def compute_transition_rate_comparison(field: float = 150.0, n_points: int = 15,

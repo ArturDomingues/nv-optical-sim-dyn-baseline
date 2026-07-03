@@ -59,6 +59,21 @@ def main() -> None:
     _do("odmr_contrast", lambda: E.compute_odmr_contrast(ALL_MODELS, n_points=6))
     _do("odmr_2pi_hyperfine_b100", lambda: E.compute_odmr_2pi_comparison(n_points=5))
 
+    # Units-convention what-if appendices (Doherty, current vs 2pi) — one per tutorial
+    _do("populations_2pi_doherty", lambda: E.compute_populations_2pi_comparison(
+        t_prepare=2.0, t_wait=0.5, mw_time=1.0, t_readout=2.0))
+    _do("pl_2pi_doherty", lambda: E.compute_pl_2pi_comparison(laser_time=3.0))
+    _do("pl_vs_b_2pi_doherty", lambda: E.compute_pl_vs_b_2pi_comparison(
+        fields=np.linspace(0.0, 1300.0, 6), laser_time=3.0))
+    _do("energy_levels_2pi_doherty", lambda: E.compute_energy_levels_2pi_comparison(
+        np.linspace(0.0, 1500.0, 50)))
+    _do("benchmark_2pi_doherty", lambda: E.compute_benchmark_2pi_comparison(runs=1, repeats=1))
+    _do("benchmark_maps", lambda: E.compute_benchmark_maps(runs=1, repeats=1))
+    _do("ramsey_2pi_doherty", lambda: E.compute_ramsey_2pi_comparison(
+        np.linspace(0.05, 3.0, 6)))
+    _do("spin_echo_2pi_doherty", lambda: E.compute_spin_echo_2pi_comparison(
+        np.linspace(0.05, 3.0, 6)))
+
     _do("ramsey", lambda: E.compute_ramsey(ALL_MODELS, np.linspace(0.05, 5.0, 6)))
     _do("ramsey_field_Doherty_b100", lambda: E.compute_ramsey(
         ["Doherty"], np.linspace(0.05, 5.0, 6), field=100.0))

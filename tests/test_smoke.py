@@ -451,6 +451,24 @@ def test_fringe_detuning_conversions_roundtrip():
     assert abs(detuning_from_fringe(fringe_from_detuning(delta)) - delta) < 1e-12
 
 
+# ------------------------------------------------- units-convention what-if comparisons
+
+
+def test_energy_levels_2pi_invariance():
+    # eigenvalues are linear in H: eig(2*pi*H)/2*pi == eig(H) to machine precision
+    data = E.compute_energy_levels_2pi_comparison(np.linspace(0.0, 1500.0, 8))
+    assert data["max_abs_diff"] < 1e-9
+    assert data["gs_current"].shape == data["gs_2pi"].shape
+    fig, summary = E.plot_energy_levels_2pi_comparison_result(data, save_as=None)
+    assert summary["max_abs_diff"] == data["max_abs_diff"]
+    _close(fig)
+
+
+def test_dynamics_doh_2pi_picklable():
+    import pickle
+    pickle.dumps(E.dynamics_doh_2pi)  # loky needs a top-level (non-closure) callable
+
+
 # --------------------------------------------------------------------------- optimizers
 
 
