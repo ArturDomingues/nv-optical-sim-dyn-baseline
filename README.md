@@ -39,6 +39,21 @@ rescaling the Hamiltonians. All analysis code converts through
 `B = 2π·Δf_fringe/μₑ`); decay constants need no conversion. Tutorials 6–7 state this wherever it
 matters.
 
+## Performance / parallelism
+
+Protocol sweeps can run **parallel** (`qt.loky_pmap`, one worker process per sweep point) or
+**serial**. The pay-off is strongly OS-dependent: Linux *forks* worker processes (cheap — parallel
+typically wins clearly), while Windows *spawns* them (expensive start-up — parallel may give
+little or no benefit). The sweep-heavy tutorials expose a `PARALLEL` switch in their setup cell,
+and the core sweep functions accept `parallel=False`. **Run Tutorial 4 (Benchmark) on your
+machine first** and set the switch accordingly — that hour can save several hours in the ODMR,
+Ramsey and spin-echo tutorials.
+
+Each tutorial also carries a small **units-convention appendix** (Doherty model, shipped
+convention vs a what-if with the static Hamiltonian ×2π) demonstrating per protocol what the
+convention does and does not affect; Tutorial 5's Appendix B is the anchor experiment and
+Tutorial 3's shows the exact frequency-domain invariance.
+
 ## Analysis methods (Ramsey / spin echo)
 
 - **Ramsey (Tutorial 6):** the fringe oscillates at the drive–transition **detuning**
