@@ -17,7 +17,7 @@ This repository contains the baseline code for simulating the dynamics of nitrog
   - `NV_sims_qutip_proto.ipynb`: Prototyping (used to change some parameters and different regimes during development) notebook for solving the NV center dynamics using QuTiP (Quantum Toolbox in Python). This is the latest implementation and used in some of the final results.
   - `NV_sims_qutip.ipynb`: First implementation notebook for solving the NV center dynamics using QuTiP, incorporate the refinements and optimizations from proto, but was the one used for calculating ODMR, Ramsey and B x PL plot with varying angle.
   - `plots.ipynb`: Notebook containing various plots generated from the simulation results, used for refining the visual of the plots and also have some SNR plots.
-- `Tutorial N - *.ipynb`: Tutorial notebooks that guide the user through the simulation process, explaining how to set up and run simulations in different situations; the leading number gives the recommended reading order and `*` names the situation being simulated (1 Populations, 2 Photoluminescence, 3 Energy Levels, 4 Benchmark, 5 ODMR, 6 Ramsey, 7 Spin Echo).
+- `Tutorial N - *.ipynb`: Tutorial notebooks that guide the user through the simulation process, explaining how to set up and run simulations in different situations; the leading number gives the recommended reading order and `*` names the situation being simulated (1 Energy Levels, 2 Benchmark, 3 Populations, 4 Photoluminescence, 5 ODMR, 6 Ramsey, 7 Spin Echo). The energy-level structure comes first, then the benchmark (so the parallel/serial choice is made early), then the dynamics tutorials in the dissertation's presentation order.
 - Reference papers (PDF, named `YYYY - Author(s) - Short Title.pdf`) are kept at the repository root **locally only** — they are copyrighted and git-ignored. Full citations live in the module docstrings and in the tutorials; the key analysis references are Barry et al., *Rev. Mod. Phys.* **92**, 015004 (2020), Krantz et al., *Appl. Phys. Rev.* **6**, 021318 (2019), Ramsey, *Phys. Rev.* **78**, 695 (1950), Hahn, *Phys. Rev.* **80**, 580 (1950), and Rowan, Hahn & Mims, *Phys. Rev.* **137**, A61 (1965).
 - `core-old/`, `Figs/`, `Figs-Dissert/`, `Tables/`, `ArraysColab/`, `First attempt of Tutorials/` and `original_ref_notebooks/`: historical material kept for provenance/history tracking; intentionally unpolished and read-only.
 
@@ -45,14 +45,14 @@ Protocol sweeps can run **parallel** (`qt.loky_pmap`, one worker process per swe
 **serial**. The pay-off is strongly OS-dependent: Linux *forks* worker processes (cheap — parallel
 typically wins clearly), while Windows *spawns* them (expensive start-up — parallel may give
 little or no benefit). The sweep-heavy tutorials expose a `PARALLEL` switch in their setup cell,
-and the core sweep functions accept `parallel=False`. **Run Tutorial 4 (Benchmark) on your
+and the core sweep functions accept `parallel=False`. **Run Tutorial 2 (Benchmark) on your
 machine first** and set the switch accordingly — that hour can save several hours in the ODMR,
 Ramsey and spin-echo tutorials.
 
 Each tutorial also carries a small **units-convention appendix** (Doherty model, shipped
 convention vs a what-if with the static Hamiltonian ×2π) demonstrating per protocol what the
 convention does and does not affect; Tutorial 5's Appendix B is the anchor experiment and
-Tutorial 3's shows the exact frequency-domain invariance.
+Tutorial 1's shows the exact frequency-domain invariance.
 
 ## Analysis methods (Ramsey / spin echo)
 
