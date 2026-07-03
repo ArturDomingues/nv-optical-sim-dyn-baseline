@@ -255,13 +255,19 @@ def compute_pl_preparations(model_label: str = "no-HF", field: float = 100.0,
 
 def compute_odmr(model_labels: list[str], field: float = P.odmr_field, n_points: int = 10,
                  duration: float = 10.0, pulsed: bool = False, rabi: float | None = None,
-                 es_windows: bool = False, return_readout_trace: bool = False) -> dict:
+                 es_windows: bool = False, return_readout_trace: bool = False,
+                 parallel: bool = True) -> dict:
     """CW (or pulsed) ODMR PL vs frequency for the given models. ``rabi`` overrides the Rabi
     frequency (e.g. pi/T2, 2pi/T2 variants); defaults to the ODMR Rabi. ``es_windows=True`` adds
     dense ±30 MHz sampling around the excited-state resonances (the ES dips at 506/1025 G in CW).
     ``return_readout_trace=True`` additionally returns, per model, the per-frequency readout PL trace
     and its time axis (``readout_traces``/``readout_times``/``t_readout``) so the spectrum can be
-    re-integrated over an SNR-optimal window via :func:`integrate_readout`."""
+    re-integrated over an SNR-optimal window via :func:`integrate_readout`.
+    ``parallel=False`` sweeps serially (see the Tutorial 2 benchmark guidance); the CW trace
+    capture requires the parallel path (its per-frequency population layout)."""
+    if return_readout_trace and not pulsed and not parallel:
+        raise ValueError("return_readout_trace with CW ODMR requires parallel=True "
+                         "(the serial CW sweep concatenates populations across frequencies)")
     om_r = P.odmr_rabi if rabi is None else rabi
     mw_frequencies = P.odmr_frequency_sweep(field, n_points=n_points, pulsed=pulsed,
                                             es_windows=es_windows)
@@ -275,10 +281,12 @@ def compute_odmr(model_labels: list[str], field: float = P.odmr_field, n_points:
         exp_ops = measurement_operators(has_hf)
         state = initial_state(has_hf)
         if pulsed:
-            _, pl_signal, times, populations, _ = P.pulsed_odmr(
+            sweep = P.pulsed_odmr if parallel else P.pulsed_odmr_serial
+            _, pl_signal, times, populations, _ = sweep(
                 10.0, 1.0, 6.0, mw_frequencies, model, state, exp_ops, b=field_vec, om_r=om_r)
         else:
-            _, pl_signal, times, populations, _ = P.cw_odmr(
+            sweep = P.cw_odmr if parallel else P.cw_odmr_serial
+            _, pl_signal, times, populations, _ = sweep(
                 duration, mw_frequencies, model, state, exp_ops, b=field_vec, om_r=om_r)
         spectra[label] = np.real(np.asarray(pl_signal))
         if return_readout_trace:
@@ -338,7 +346,7 @@ def integrate_readout(trace: np.ndarray, times: np.ndarray,
 def compute_odmr_contrast(model_labels: list[str], field: float = P.odmr_field,
                           n_points: int = 10, duration: float = 10.0,
                           pulsed: bool = False, rabi: float | None = None,
-                          es_windows: bool = False) -> dict:
+                          es_windows: bool = False, parallel: bool = True) -> dict:
     """ODMR spectra plus the bright/dark readout references ``s0``/``s1`` per model, so the
     spectra can be contrast-normalized as ``max_reg((flur - s1)/(s0 - s1))`` (masters
     plots.ipynb:5177-5318). Returns the same payload as :func:`compute_odmr` with extra
@@ -356,11 +364,13 @@ def compute_odmr_contrast(model_labels: list[str], field: float = P.odmr_field,
         s0, s1, _, _ = P.readout_contrast(model, state, pl_operator, field,
                                           P.odmr_pump_rate, P.odmr_pump_rate, om_r)
         if pulsed:
-            _, pl_signal, *_ = P.pulsed_odmr(10.0, 1.0, 6.0, mw_frequencies, model, state,
-                                             exp_ops, b=field_vec, om_r=om_r)
+            sweep = P.pulsed_odmr if parallel else P.pulsed_odmr_serial
+            _, pl_signal, *_ = sweep(10.0, 1.0, 6.0, mw_frequencies, model, state,
+                                     exp_ops, b=field_vec, om_r=om_r)
         else:
-            _, pl_signal, *_ = P.cw_odmr(duration, mw_frequencies, model, state, exp_ops,
-                                         b=field_vec, om_r=om_r)
+            sweep = P.cw_odmr if parallel else P.cw_odmr_serial
+            _, pl_signal, *_ = sweep(duration, mw_frequencies, model, state, exp_ops,
+                                     b=field_vec, om_r=om_r)
         spectra[label] = np.real(np.asarray(pl_signal))
         s0s[label], s1s[label] = float(np.real(s0)), float(np.real(s1))
     return {"mw_frequencies": mw_frequencies, "field": field, "rabi": om_r,
@@ -595,60 +605,73 @@ def dynamics_doh_2pi(dt, init_state, b=None, om_r=0.0, om=None, p=0.0, w_p=0.0,
 _2PI_CONVENTIONS = (("current", dynamics_doh_hf), ("2pi", dynamics_doh_2pi))
 
 
-def compute_odmr_2pi_comparison(field: float = 100.0, span: float = 5.0, n_points: int = 41,
-                                rabi: float | None = None, k_index: int = K_IND) -> dict:
-    """CW + pulsed ODMR around one resonance: current units convention vs a 2pi-fixed model.
+def _odmr_2pi_cw_point(w, *, model, state, b, rabi, pl_op):
+    """One CW-ODMR point for the 2pi-comparison appendix (top-level for loky)."""
+    _, res = model(10.0, state, b=b, om_r=rabi, om=w,
+                   w_p=P.odmr_pump_rate / P.odmr_pump_factor, ti=0.0,
+                   mode="Laser-MW", progress_bar="OFF")
+    return float(np.real(np.sum(qt.expect(pl_op, res.states))))
 
-    Sweeps ``n_points`` MW frequencies over ``f0 ± span`` (MHz) around the lower Zeeman
-    resonance ``f0 = D_GS - MU_E*field`` with the Doherty (14-level) model, once with the
-    shipped convention and once with the static Hamiltonian scaled by 2pi
-    (:func:`_doherty_2pi_dynamics`). Dip *positions* are convention-immune; dip *widths* on
-    the physical axis shrink ~2pi with the fix, which is what decides whether the N-15
-    hyperfine doublet (split A_GS_par ~ 3 MHz, dips at f0 ± A_par/2) resolves.
+
+def _odmr_2pi_pulsed_point(w, *, model, state, b, rabi, pl_op):
+    """One pulsed-ODMR point for the 2pi-comparison appendix (top-level for loky).
+
+    Laser prep -> free -> pi pulse -> laser readout; PL summed over all segments, matching
+    :func:`core.protocols.pulsed_odmr_serial`.
+    """
+    segments = [(5.0, "Laser", P.default_pump_rate), (0.5, "Free", 0.0),
+                (np.pi / rabi, "MW", 0.0), (4.0, "Laser", P.odmr_pump_rate)]
+    s, ti, pl = state, 0.0, 0.0
+    for dt, mode, pump in segments:
+        ti, res = model(dt, s, b=b, om_r=rabi, om=w, w_p=pump,
+                        ti=ti, mode=mode, progress_bar="OFF")
+        pl += float(np.real(np.sum(qt.expect(pl_op, res.states))))
+        s = res.states[-1]
+    return pl
+
+
+def compute_odmr_2pi_comparison(field: float = 100.0, n_points: int | None = None,
+                                rabi: float | None = None, k_index: int = K_IND,
+                                parallel: bool = True) -> dict:
+    """Full CW + pulsed ODMR sweep: current units convention vs a 2pi-fixed Doherty model.
+
+    Sweeps the same MW frequency grid as the section-1 spectra
+    (:func:`core.protocols.odmr_frequency_sweep`; ``n_points=None`` = the dense masters
+    sweep covering **both** Zeeman resonances, an integer = a coarse full-range sweep), once
+    with the shipped convention and once with the static Hamiltonian scaled by 2pi
+    (:func:`dynamics_doh_2pi`). Dip *positions* are convention-immune; dip *widths* on the
+    physical axis shrink ~2pi with the fix, which is what decides whether the N-15 hyperfine
+    doublets (split A_GS_par ~ 3 MHz around each resonance) resolve.
 
     ``rabi`` defaults to ``pi/T2_GS`` (low power broadening — at the default 15.7 rad/us even
-    the 2pi-fixed doublet stays buried). Loops are serial on purpose (cheap on cores); only
-    the PL scalars are kept (no state stacks), so memory stays flat.
+    the 2pi-fixed doublets stay buried). ``parallel=True`` maps the frequency grid over loky
+    workers (recommended: the 2pi solves are several times slower); only PL scalars are kept,
+    so memory stays flat either way.
 
-    Returns ``{mw_frequencies, f0, field, rabi, curves}`` with ``curves`` keyed
+    Returns ``{mw_frequencies, field, rabi, curves}`` with ``curves`` keyed
     ``{cw,pulsed}_{current,2pi}``.
     """
-    f0 = P.D_GS - P.MU_E * field
-    freqs = np.linspace(f0 - span, f0 + span, n_points)
+    freqs = P.odmr_frequency_sweep(field, n_points=n_points)
     rabi = (np.pi / 1.5) if rabi is None else rabi  # pi/T2_GS
     b = B0(field, 0.0, 0.0)
     state = initial_state(True)
     exp_ops = measurement_operators(True)
     pl_op = exp_ops[3] + exp_ops[4] + exp_ops[5]
 
-    def cw_point(model, w):
-        _, res = model(10.0, state, b=b, om_r=rabi, om=w,
-                       w_p=P.odmr_pump_rate / P.odmr_pump_factor, ti=0.0,
-                       mode="Laser-MW", progress_bar="OFF")
-        return float(np.real(np.sum(qt.expect(pl_op, res.states))))
-
-    def pulsed_point(model, w):
-        # laser prep -> free -> pi pulse -> laser readout; PL summed over all segments,
-        # matching P.pulsed_odmr_serial
-        segments = [(5.0, "Laser", P.default_pump_rate), (0.5, "Free", 0.0),
-                    (np.pi / rabi, "MW", 0.0), (4.0, "Laser", P.odmr_pump_rate)]
-        s, ti, pl = state, 0.0, 0.0
-        for dt, mode, pump in segments:
-            ti, res = model(dt, s, b=b, om_r=rabi, om=w, w_p=pump,
-                            ti=ti, mode=mode, progress_bar="OFF")
-            pl += float(np.real(np.sum(qt.expect(pl_op, res.states))))
-            s = res.states[-1]
-        return pl
-
     models = {"current": partial(dynamics_doh_hf, k_index=k_index),
               "2pi": partial(dynamics_doh_2pi, k_index=k_index)}
+    points = {"cw": _odmr_2pi_cw_point, "pulsed": _odmr_2pi_pulsed_point}
     curves = {}
     for tag, model in models.items():
-        curves[f"cw_{tag}"] = np.array(
-            [cw_point(model, w) for w in tqdm(freqs, desc=f"CW ODMR [{tag}]")])
-        curves[f"pulsed_{tag}"] = np.array(
-            [pulsed_point(model, w) for w in tqdm(freqs, desc=f"pulsed ODMR [{tag}]")])
-    return {"mw_frequencies": freqs, "f0": float(f0), "field": float(field),
+        for proto, point in points.items():
+            fn = partial(point, model=model, state=state, b=b, rabi=rabi, pl_op=pl_op)
+            if parallel:
+                vals = qt.loky_pmap(fn, freqs, progress_bar="tqdm",
+                                    map_kw={"fail_fast": True})  # type: ignore
+            else:
+                vals = [fn(w) for w in tqdm(freqs, desc=f"{proto} ODMR [{tag}]")]
+            curves[f"{proto}_{tag}"] = np.asarray(vals, dtype=float)
+    return {"mw_frequencies": np.asarray(freqs), "field": float(field),
             "rabi": float(rabi), "curves": curves}
 
 
@@ -931,7 +954,8 @@ def compute_spin_echo_2pi_comparison(echo_times: np.ndarray | None = None, field
 
 def compute_transition_rate_comparison(field: float = 150.0, n_points: int = 15,
                                        k_indices: list[int] | None = None,
-                                       model_label: str = "no-HF") -> dict:
+                                       model_label: str = "no-HF",
+                                       parallel: bool = True) -> dict:
     """CW-ODMR PL spectra for each K_S transition-rate set (sweeps the model's ``k_index``) for a
     single model, so the K_S comparison can be shown per model (no-HF / Doherty / Duarte)."""
     if k_indices is None:
@@ -940,20 +964,23 @@ def compute_transition_rate_comparison(field: float = 150.0, n_points: int = 15,
     model_fn, has_hf = MODELS[model_label]
     exp_ops = measurement_operators(has_hf)
     state = initial_state(has_hf)
+    cw = P.cw_odmr if parallel else P.cw_odmr_serial
     spectra = {}
     for k in k_indices:
         model = partial(model_fn, k_index=k)
-        _, pl_signal, *_ = P.cw_odmr(10.0, sweep, model, state, exp_ops, b=B0(field, 0.0, 0.0))
+        _, pl_signal, *_ = cw(10.0, sweep, model, state, exp_ops, b=B0(field, 0.0, 0.0))
         spectra[f"K_S[{k}]"] = np.real(pl_signal)
     return {"mw_frequencies": sweep, "field": field, "spectra": spectra, "model": model_label}
 
 
-def compute_pure_vs_prepared(field: float = 150.0, n_points: int = 15) -> dict:
+def compute_pure_vs_prepared(field: float = 150.0, n_points: int = 15,
+                             parallel: bool = True) -> dict:
     """CW-ODMR for a pure |0> initial state vs the prepared (GS-equilibrium) state."""
     sweep = P.odmr_frequency_sweep(field, n_points=n_points)
     exp_ops = measurement_operators(False)
+    cw = P.cw_odmr if parallel else P.cw_odmr_serial
     spectra = {}
     for name, state in [("pure |0>", N1), ("prepared (GS eq.)", initial_state(False))]:
-        _, pl_signal, *_ = P.cw_odmr(10.0, sweep, dynamics_no, state, exp_ops, b=B0(field, 0.0, 0.0))
+        _, pl_signal, *_ = cw(10.0, sweep, dynamics_no, state, exp_ops, b=B0(field, 0.0, 0.0))
         spectra[name] = np.real(pl_signal)
     return {"mw_frequencies": sweep, "field": field, "spectra": spectra, "pulsed": False}

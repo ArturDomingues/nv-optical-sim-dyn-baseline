@@ -57,7 +57,7 @@ def main() -> None:
     _do("odmr", lambda: E.compute_odmr(ALL_MODELS, n_points=6))
     _do("odmr_pulsed", lambda: E.compute_odmr(["no-HF"], n_points=6, pulsed=True))
     _do("odmr_contrast", lambda: E.compute_odmr_contrast(ALL_MODELS, n_points=6))
-    _do("odmr_2pi_hyperfine_b100", lambda: E.compute_odmr_2pi_comparison(n_points=5))
+    _do("odmr_2pi_full_b100", lambda: E.compute_odmr_2pi_comparison(n_points=5, parallel=False))
 
     # Units-convention what-if appendices (Doherty, current vs 2pi) — one per tutorial
     _do("populations_2pi_doherty", lambda: E.compute_populations_2pi_comparison(
