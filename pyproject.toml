@@ -5,9 +5,16 @@ build-backend = "hatchling.build"
 [project]
 name = "nv-optical-sim-dyn-baseline"
 version = "0.1.0"
-description = "Code for simulating NV center optical dynamics"
+description = "QuTiP-based Lindblad simulation of NV-center optical dynamics: ODMR, Ramsey and Hahn-echo protocols with literature-grounded analysis"
 readme = "README.md"
 requires-python = ">=3.12"
+authors = [{ name = "Artur Venturelli Domingues" }]
+keywords = ["NV center", "diamond", "QuTiP", "Lindblad", "ODMR", "Ramsey", "spin echo", "quantum sensing"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Physics",
+]
 dependencies = [
     "qutip",
     "numpy",

@@ -21,3 +21,9 @@ ArraysColab/
 Figs/
 Figs-Dissert/
 Tables/
+
+# Reference papers (copyrighted; cited in wiki/papers.md and module docstrings)
+*.pdf
+
+# Local knowledge base for the analysis code and papers — not part of the release
+wiki/

@@ -5,18 +5,53 @@ This repository contains the baseline code for simulating the dynamics of nitrog
 ## Organization
 
 - `core/`: The simulation package.
-  - `models/`: One module per model — `magaletti` (Model 1), `duarte` (Model 2, anisotropic hyperfine), `doherty` (Model 3, isotropic hyperfine), and `nohf` (the bare 7-level NV shared by Models 2 & 3). Each defines the Hamiltonian, Lindblad operators and `mesolve` driver.
-  - `protocols/`: Measurement protocols — `odmr`, `coherence` (Ramsey / spin echo), and `readout`.
+  - `models/`: One module per model — `magaletti` (Model 1), `duarte` (Model 2, anisotropic hyperfine), `doherty` (Model 3, isotropic hyperfine), and `nohf` (the bare 7-level NV shared by Models 2 & 3). Each defines the Hamiltonian, Lindblad operators and `mesolve` driver, and its header docstring cites the paper the model implements.
+  - `protocols/`: Measurement protocols — `odmr`, `coherence` (Ramsey / spin echo), `readout`, and `analysis` (expected fringe frequencies from the model eigenvalues and fringe ↔ field conversions; it owns the units-convention rule described below).
   - `plot_funcs/`: Plotting helpers split by theme — `levels`, `populations`, `spectra`, `signals`, `theme`.
   - `constants.toml` / `constants.py`: Centralized physical constants (TOML source + loader), replacing the previously hardcoded values.
-  - `utils.py`: Utility functions for data handling and processing.
+  - `utils.py`: Utility functions and the fit-model catalogue, including the literature forms used by the Ramsey/echo analysis (`ramsey_decay`, `two_cos_decay`, `echo_decay`, `eseem_echo` — each docstring cites its source).
 - `examples/`: A thin engine (`protocol_runs`) that runs each protocol sweep, caches results as `.npy` under `examples/RawData/`, and renders figures into `examples/Figures/`. The `Tutorial N - *.ipynb` notebooks call this engine.
+- `tests/`: Fast synthetic tests (`uv run pytest`) — no heavy sweeps; they cover the fit round-trips, the eigenvalue fringe predictions, and the plotting/table wiring.
 - `original_ref_notebooks/`: Contains reference Jupyter notebooks from the original implementation.
   - `NV_Model_Scipy.ipynb`: Notebook solving the NV center dynamics simulation using rate equations with SciPy (implementated by Prof. Dr. Sérgio Ricardo Muniz).
   - `NV_sims_qutip_proto.ipynb`: Prototyping (used to change some parameters and different regimes during development) notebook for solving the NV center dynamics using QuTiP (Quantum Toolbox in Python). This is the latest implementation and used in some of the final results.
   - `NV_sims_qutip.ipynb`: First implementation notebook for solving the NV center dynamics using QuTiP, incorporate the refinements and optimizations from proto, but was the one used for calculating ODMR, Ramsey and B x PL plot with varying angle.
   - `plots.ipynb`: Notebook containing various plots generated from the simulation results, used for refining the visual of the plots and also have some SNR plots.
 - `Tutorial N - *.ipynb`: Tutorial notebooks that guide the user through the simulation process, explaining how to set up and run simulations in different situations; the leading number gives the recommended reading order and `*` names the situation being simulated (1 Populations, 2 Photoluminescence, 3 Energy Levels, 4 Benchmark, 5 ODMR, 6 Ramsey, 7 Spin Echo).
+- Reference papers (PDF, named `YYYY - Author(s) - Short Title.pdf`) are kept at the repository root **locally only** — they are copyrighted and git-ignored. Full citations live in the module docstrings and in the tutorials; the key analysis references are Barry et al., *Rev. Mod. Phys.* **92**, 015004 (2020), Krantz et al., *Appl. Phys. Rev.* **6**, 021318 (2019), Ramsey, *Phys. Rev.* **78**, 695 (1950), Hahn, *Phys. Rev.* **80**, 580 (1950), and Rowan, Hahn & Mims, *Phys. Rev.* **137**, A61 (1965).
+- `core-old/`, `Figs/`, `Figs-Dissert/`, `Tables/`, `ArraysColab/`, `First attempt of Tutorials/` and `original_ref_notebooks/`: historical material kept for provenance/history tracking; intentionally unpolished and read-only.
+
+## Units convention (read before interpreting time-domain results)
+
+Frequencies and rates are in **MHz**, times in **µs**, magnetic fields in **G**
+(`core/constants.toml`). One deliberate, documented convention must be kept in mind: the model
+Hamiltonians feed these linear-frequency constants directly into QuTiP, whose solvers interpret
+Hamiltonian entries as **angular** frequencies (rad/µs). Resonance conditions are unaffected
+(drive and level splittings share the convention, so ODMR dip positions and energy-level plots
+are exact), and the Lindblad rates are genuine linear rates (µs⁻¹). But **free-precession phases
+evolve a factor 2π slower than physical**: a drive–transition detuning of δ (in constant units)
+appears in a simulated time-domain signal at **δ/2π MHz**. Verified numerically: a fixed-drive
+Ramsey run at B = 1 G (detuning μₑB = 2.8 MHz) fringes at 0.446 MHz = 2.8/2π.
+
+This baseline keeps the convention for reproducibility of the dissertation results rather than
+rescaling the Hamiltonians. All analysis code converts through
+`core.protocols.analysis` (`expected_fringes`, `field_from_fringe` — e.g.
+`B = 2π·Δf_fringe/μₑ`); decay constants need no conversion. Tutorials 6–7 state this wherever it
+matters.
+
+## Analysis methods (Ramsey / spin echo)
+
+- **Ramsey (Tutorial 6):** the fringe oscillates at the drive–transition **detuning**
+  (Ramsey 1950; Krantz et al. 2019, Eq. (44)). Fits: `A + B·e^(−τ/T₂*)·cos(2πfτ+φ)` and a
+  two-line FID under a stretched envelope (Barry et al. 2020, Sec. I.E). Expected fringes come
+  from diagonalizing the model's ground-state Hamiltonian. Field inference uses **fixed-drive**
+  runs (`retrack_drive=False`), where B follows exactly from the fringe; the retracked-drive
+  fringe is field-independent and is shown as a negative control.
+- **Spin echo (Tutorial 7):** the central π pulse refocuses static detunings (Hahn 1950); the
+  envelope is fit with `A + B·e^(−(t/T₂)^p)` and an ESEEM-modulated variant (Rowan, Hahn & Mims
+  1965). Because the models dephase through Markovian Lindblad operators (white noise), the echo
+  T₂ equals the Lindblad T₂ — the experimental T₂ ≫ T₂* extension requires slow bath noise that a
+  time-independent Lindblad model does not contain, and the tutorial says so explicitly.
 
 ## Data
 
@@ -45,6 +80,14 @@ file names it loads).
 Parts of this repository — in particular the reorganization of `core/` into a package, the `examples/` engine, and portions of the tutorial notebooks and documentation — were developed with the assistance of AI coding tools (Anthropic's Claude / Claude Code). The work was author-directed: the AI was used to refactor, package, and document existing physics and to assemble protocol runs, with every change reviewed and validated by the author against the reference notebooks (`original_ref_notebooks/`) and the master's dissertation cited below.
 
 Scope of validation: the **ODMR**, **photoluminescence**, **population dynamics**, and **energy-level** results reproduce those in the dissertation (with parameters noted in the respective tutorials). The **Ramsey** and **Hahn (spin) echo** tutorials are **additions not present in the dissertation** — Ramsey was being computed as the dissertation was finalized and is included here; the Hahn-echo run was assembled afterwards with AI assistance to provide a complete set of the most-used NV protocols. The underlying models and physics in all cases are the author's; the AI assistance was for code structure, plotting/fitting helpers, and tutorial wiring.
+
+The Ramsey/spin-echo **analysis** (fit forms, expected-fringe predictions, field inference, and
+the units-convention documentation above) was subsequently corrected and grounded in the
+literature with AI assistance (Claude Code): the fits were replaced with the standard forms from
+Barry et al. (2020) / Krantz et al. (2019) / Rowan–Hahn–Mims (1965), the expected fringe
+frequencies are now derived from the model Hamiltonians instead of assumed, and the numerical
+verification against the shipped caches (e.g. the 0.446 MHz = μₑ·1G/2π fringe) was carried out as
+part of that work. All physics decisions were reviewed and approved by the author.
 
 ## Additional Information
 
