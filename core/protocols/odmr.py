@@ -8,17 +8,38 @@ import numpy as np
 import qutip as qt
 from tqdm.auto import tqdm
 
-from ..models import A_GS, B, D_GS, MU_E
+from ..models import A_GS, B, D_ES, D_GS, MU_E
 from ._defaults import default_pump_rate, odmr_field, odmr_pump_factor, odmr_pump_rate, odmr_rabi
 
+MAX_SWEEP_POINTS = 300  # hard cap on the dense sweep size
 
-def odmr_frequency_sweep(field: float = odmr_field, n_points: int | None = None) -> np.ndarray:
+
+def _cap_points(freqs: np.ndarray, must_keep: list[float]) -> np.ndarray:
+    """Cap ``freqs`` at :data:`MAX_SWEEP_POINTS`, uniformly decimating but preserving ``must_keep``
+    (the exact resonance / ES-window centers)."""
+    freqs = np.unique(freqs)
+    if freqs.size <= MAX_SWEEP_POINTS:
+        return freqs
+    keep = np.unique([f for f in must_keep if freqs.min() <= f <= freqs.max()])
+    budget = max(2, MAX_SWEEP_POINTS - keep.size)
+    idx = np.unique(np.linspace(0, freqs.size - 1, budget).astype(int))
+    return np.unique(np.concatenate([freqs[idx], keep]))
+
+
+def odmr_frequency_sweep(field: float = odmr_field, n_points: int | None = None,
+                         pulsed: bool = False, es_windows: bool = False) -> np.ndarray:
     """MW frequency array for an ODMR sweep (centered on ``D_GS ± MU_E*field``).
 
     ``n_points=None`` reproduces the masters multi-segment sweep (dense around the two
     Zeeman-split resonances + their hyperfine windows). An integer ``n_points`` returns a
     coarse sweep over the same range with the two resonances guaranteed present (useful for
     quick runs).
+
+    ``pulsed=True`` adds extra detail in the branch wings (outside the CW half-width and inside the
+    CW full-width), where the pulsed lineshape departs from the CW one. ``es_windows=True`` adds a
+    dense ±30 MHz window at 1 MHz spacing around each positive excited-state resonance
+    ``D_ES ± MU_E*field`` that falls inside the sweep span (the ES dips that appear at 506 G and
+    1025 G in CW). The final array is capped at :data:`MAX_SWEEP_POINTS` points.
     """
     res_low = D_GS - MU_E * field   # m_s = 0 -> -1 transition
     res_high = D_GS + MU_E * field  # m_s = 0 -> +1 transition
@@ -31,6 +52,8 @@ def odmr_frequency_sweep(field: float = odmr_field, n_points: int | None = None)
 
     # Dense multi-segment sweep (original terse: wslhfl/wslhf/.../wshhfh).
     frac, n_hf, n_side = (2 / 5, 25, 10) if field < 500 else (1 / 5, 25, 20)
+    if pulsed:
+        n_side *= 2  # pulsed: denser branches (more detail across the CW full-width)
     edge = frac * field
     hf = 4 * A_GS[0]  # hyperfine half-window
     low_branch_lo = np.linspace(res_low - MU_E * field * frac, res_low - hf, 2 * n_side)
@@ -44,10 +67,30 @@ def odmr_frequency_sweep(field: float = odmr_field, n_points: int | None = None)
     high_branch_lo = np.linspace(res_high - MU_E * field * frac, res_high - hf, 2 * n_side)
     high_hyperfine = np.linspace(res_high - hf, res_high + hf, n_hf)
     high_branch_hi = np.linspace(res_high + hf, res_high + MU_E * field * frac, 2 * n_side)
-    return np.unique(np.hstack([
-        low_branch_lo, low_hyperfine, low_branch_hi, middle,
-        high_branch_lo, high_hyperfine, high_branch_hi,
-    ]))
+    segments = [low_branch_lo, low_hyperfine, low_branch_hi, middle,
+                high_branch_lo, high_hyperfine, high_branch_hi]
+
+    if pulsed and field > 0:
+        wing = MU_E * field * 0.15  # extra detail just outside the CW half-width
+        segments += [
+            np.linspace(res_low - MU_E * field * frac - wing, res_low - MU_E * field * frac, n_side),
+            np.linspace(res_low + MU_E * field * frac, res_low + MU_E * field * frac + wing, n_side),
+            np.linspace(res_high - MU_E * field * frac - wing, res_high - MU_E * field * frac, n_side),
+            np.linspace(res_high + MU_E * field * frac, res_high + MU_E * field * frac + wing, n_side),
+        ]
+
+    freqs = np.unique(np.hstack(segments))
+
+    # ES resonance frequencies are |D_ES ± MU_E*field| (the lower branch can pass through zero and
+    # re-emerge as a positive frequency, e.g. ~1450 MHz at 1025 G).
+    es_centers = sorted({round(abs(D_ES - MU_E * field), 6), round(abs(D_ES + MU_E * field), 6)})
+    if es_windows:
+        for c in es_centers:
+            if c > 1.0 and freqs.min() <= c <= freqs.max():
+                freqs = np.concatenate([freqs, np.arange(c - 30.0, c + 30.0 + 1.0, 1.0)])
+
+    must_keep = [res_low, res_high] + (es_centers if es_windows else [])
+    return _cap_points(freqs, must_keep)
 
 
 # --------------------------------------------------------------------------- #

@@ -1,4 +1,9 @@
-"""Model 1 (Magaletti): 7-level NV and its 14-level hyperfine extension."""
+"""Model 1 (Magaletti): 7-level NV and its 14-level hyperfine extension.
+
+Source: S. Magaletti, L. Mayer, J.-F. Roch and T. Debuisschert, "Modelling Rabi oscillations for
+widefield radiofrequency imaging in nitrogen-vacancy centers in diamond", arXiv:2309.06203 (2023).
+https://arxiv.org/abs/2309.06203
+"""
 # ruff: noqa: F405
 
 import numpy as np

@@ -1,4 +1,9 @@
-"""Model 2 (Duarte): 14-level NV with the full anisotropic hyperfine tensor."""
+"""Model 2 (Duarte): 14-level NV with the full anisotropic hyperfine tensor.
+
+Source: H. Duarte, H. T. Dinani, V. Jacques and J. R. Maze, "Effect of inter-system crossing
+rates and optical illumination on the polarization of nuclear spins nearby nitrogen-vacancy
+centers", arXiv:2011.12039 (2021). https://arxiv.org/abs/2011.12039
+"""
 # ruff: noqa: F405
 
 import numpy as np

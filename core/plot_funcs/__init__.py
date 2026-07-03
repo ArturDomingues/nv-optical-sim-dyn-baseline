@@ -22,11 +22,19 @@ from .levels import (
     plot_pl_vs_b,
 )
 from .populations import plot_popul, plot_popul_comp
-from .signals import fit_plot_data, plot_fft, ramsey_contrast_signal
-from .spectra import plot_odmr, plot_ramsey, plot_snr
+from .signals import best_fit, fit_plot_data, plot_fft, ramsey_contrast_signal
+from .spectra import (
+    complex_spectrum,
+    plot_odmr,
+    plot_ramsey,
+    plot_snr,
+    spectrum_difference,
+)
 
 __all__ = [
     "BASE_COLORS",
+    "best_fit",
+    "complex_spectrum",
     "fit_plot_data",
     "plot_benchmark",
     "plot_energy_levels",
@@ -40,6 +48,7 @@ __all__ = [
     "plot_ramsey",
     "plot_snr",
     "ramsey_contrast_signal",
+    "spectrum_difference",
     "theme_colors",
     "theme_tune",
     "use_dark_theme",

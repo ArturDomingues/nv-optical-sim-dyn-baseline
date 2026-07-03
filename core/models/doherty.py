@@ -1,4 +1,9 @@
-"""Model 3 (Doherty): 14-level NV with the isotropic-in-plane hyperfine coupling."""
+"""Model 3 (Doherty): 14-level NV with the isotropic-in-plane hyperfine coupling.
+
+Source: M. W. Doherty, N. B. Manson, P. Delaney, F. Jelezko, J. Wrachtrup and L. C. L.
+Hollenberg, "The nitrogen-vacancy colour centre in diamond", Physics Reports 528, 1-45 (2013).
+https://doi.org/10.1016/j.physrep.2013.02.001
+"""
 # ruff: noqa: F405
 
 import numpy as np

@@ -53,18 +53,21 @@ def plot_energy_levels(fields, energies, manifold="GS", ax=None,
     return ax
 
 
-def plot_pl_vs_b(fields, pl_curves, labels=None, ax=None, colors=None, linestyles=None):
+def plot_pl_vs_b(fields, pl_curves, labels=None, ax=None, colors=None, linestyles=None,
+                 alphas=None):
     """Plot photoluminescence vs magnetic field for one or more curves (angles / models).
     ``pl_curves`` is a list of 1-D arrays sharing the ``fields`` x-axis. Optional per-curve
-    ``colors`` / ``linestyles`` give a coherent scheme (e.g. color per orientation angle,
-    linestyle per model); colors are theme-tuned via :func:`theme_tune`.
+    ``colors`` / ``linestyles`` / ``alphas`` give a coherent scheme (e.g. color per orientation
+    angle, linestyle per model, transparency so overlapping solid/dashed curves stay visible);
+    colors are theme-tuned via :func:`theme_tune`.
     """
     if ax is None:
         _, ax = plt.subplots(figsize=(11, 6))
     for i, pl in enumerate(pl_curves):
         color = theme_tune(colors[i]) if colors is not None else None
         ls = linestyles[i] if linestyles is not None else "-"
-        ax.plot(fields, np.real(pl), lw=3, color=color, ls=ls,
+        alpha = alphas[i] if alphas is not None else 1.0
+        ax.plot(fields, np.real(pl), lw=3, color=color, ls=ls, alpha=alpha,
                 label=None if labels is None else labels[i])
     ax.set_xlabel("Magnetic field $B$ (G)", fontsize=18)
     ax.set_ylabel("PL (a.u.)", fontsize=18)

@@ -240,6 +240,72 @@ def sinn(x, x0, A, omega, phi, D):
     return A * np.sin(omega * (x - x0) + phi) + D
 
 
+def beat2(x, A, om1, om2, tau, D):
+    """Two-frequency damped beat: ``A*exp(-x/tau)*cos(om1*x)*cos(om2*x) + D``.
+
+    Models a Ramsey fringe modulated by two close frequencies (e.g. hyperfine splitting beating
+    against a Zeeman detuning), which a single damped cosine cannot capture.
+
+    Parameters:
+    x (numpy.ndarray): Input array.
+    A (float): Amplitude.
+    om1, om2 (float): Angular frequencies (rad/us) of the two beating components.
+    tau (float): Damping time constant.
+    D (float): Offset value.
+
+    Returns:
+    numpy.ndarray: Damped two-frequency beat values.
+    """
+    return A * np.exp(-x / tau) * np.cos(om1 * x) * np.cos(om2 * x) + D
+
+
+def stretched_exp(x, A, tau, beta, D):
+    """Stretched (Kohlrausch) exponential decay: ``A*exp(-(x/tau)**beta) + D``.
+
+    Captures non-exponential coherence decay (``beta != 1``) seen in echo/Ramsey envelopes.
+
+    Parameters:
+    x (numpy.ndarray): Input array.
+    A (float): Amplitude.
+    tau (float): Decay time constant.
+    beta (float): Stretch exponent.
+    D (float): Offset value.
+
+    Returns:
+    numpy.ndarray: Stretched-exponential values.
+    """
+    return A * np.exp(-((x / tau) ** beta)) + D
+
+
+def taylor_fit(x, y, degree: int = 8):
+    """Least-squares polynomial (truncated Taylor/Maclaurin series) fit of ``y`` vs ``x``.
+
+    Returns ``(coeffs, poly)`` where ``coeffs`` are the polynomial coefficients (highest power first,
+    as from :func:`numpy.polyfit`) and ``poly`` is a callable ``numpy.poly1d`` evaluating the fitted
+    series. This is a *global* approximation: fitting an order-``degree`` polynomial is equivalent to
+    fitting a Taylor series truncated at that order, so it illustrates how well a finite power series
+    captures an oscillatory/decaying coherence signal (poorly far from the expansion point, hence the
+    contrast with the physically-motivated best-fit models).
+
+    Parameters
+    ----------
+    x, y : array-like
+        Sample points and values (equal length).
+    degree : int
+        Polynomial / Taylor order.
+
+    Returns
+    -------
+    tuple[np.ndarray, np.poly1d]
+        The fitted coefficients and a callable polynomial.
+    """
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    degree = min(degree, max(x.size - 1, 1))  # avoid an under-determined fit on few points
+    coeffs = np.polyfit(x, y, degree)
+    return coeffs, np.poly1d(coeffs)
+
+
 def nearest_idx(x_array, x):
     """Index of the array element closest to x."""
     x_array = np.asarray(x_array)

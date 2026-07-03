@@ -1,4 +1,10 @@
-"""Models 2 & 3 without hyperfine: the bare 7-level NV (ground + excited triplet + ISC)."""
+"""Models 2 & 3 without hyperfine: the bare 7-level NV (ground + excited triplet + ISC).
+
+Source: the bare 7-level NV Hamiltonian shared by the Doherty and Duarte models — see
+M. W. Doherty et al., Physics Reports 528, 1-45 (2013),
+https://doi.org/10.1016/j.physrep.2013.02.001, and H. Duarte et al., arXiv:2011.12039 (2021),
+https://arxiv.org/abs/2011.12039.
+"""
 # ruff: noqa: F405
 
 import numpy as np

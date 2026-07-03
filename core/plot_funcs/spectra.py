@@ -41,6 +41,71 @@ def _decay_time_guess(times, y):
     return float(times[below[0]] - times[0]) if below.size else float(times[-1] - times[0])
 
 
+def complex_spectrum(t, y):
+    """Full complex FFT of ``y(t)`` on a centered frequency axis (same convention as
+    :func:`plot_fft`): returns ``(f, F)`` with ``F = fftshift(fft(y))`` and
+    ``f = fftshift(fftfreq(N, dt))`` in cycles per unit of ``t``."""
+    t = np.asarray(t, dtype=float)
+    y = np.asarray(y, dtype=float)
+    spectrum = scp.fft.fftshift(scp.fft.fft(y))
+    freqs = scp.fft.fftshift(scp.fft.fftfreq(t.shape[-1], d=t[1] - t[0]))
+    return freqs, spectrum
+
+
+def spectrum_difference(t, y0, y1):
+    """Difference of the full complex spectra of two equally-sampled signals ``y1 - y0``.
+
+    Single-peak subtraction misses how a field reshapes the spectrum (side-lobe broadening, Re vs Im
+    behaving differently) when the dominant peak does not move. This returns the per-frequency
+    differences and two summary metrics. ``None`` if the signals are not the same length.
+
+    Returns a dict with ``f``, ``d_re``/``d_im`` (real/imag part differences), ``d_mag``
+    (``|F1|-|F0|``), ``d_complex_abs`` (``|F1-F0|``); the detected difference peaks on the
+    non-negative axis ``peaks_f``/``peaks_h`` (sorted by height); the dominant-peak frequency and
+    height ``f_peakdiff``/``h_peakdiff``; the frequency of the strongest ``ΔRe``/``ΔIm`` feature
+    ``re_peak_f``/``im_peak_f``; and ``area_diff`` (``∫|F1-F0| df`` — total spectral change).
+    """
+    from scipy.signal import find_peaks
+
+    y0 = np.asarray(y0, dtype=float)
+    y1 = np.asarray(y1, dtype=float)
+    if y0.shape != y1.shape:
+        return None
+    freqs, spec0 = complex_spectrum(t, y0)
+    _, spec1 = complex_spectrum(t, y1)
+    d_re = np.real(spec1) - np.real(spec0)
+    d_im = np.imag(spec1) - np.imag(spec0)
+    d_complex_abs = np.abs(spec1 - spec0)
+    pos = freqs >= 0
+    fpos, mpos = freqs[pos], d_complex_abs[pos]
+
+    if fpos.size and np.any(mpos > 0):
+        idx, _ = find_peaks(mpos)
+        if idx.size:
+            order = np.argsort(mpos[idx])[::-1]
+            peaks_f, peaks_h = fpos[idx][order], mpos[idx][order]
+        else:  # monotonic / too short for find_peaks -> fall back to the global argmax
+            j = int(np.argmax(mpos))
+            peaks_f, peaks_h = np.array([fpos[j]]), np.array([mpos[j]])
+        f_peakdiff, h_peakdiff = float(peaks_f[0]), float(peaks_h[0])
+    else:
+        peaks_f, peaks_h = np.array([]), np.array([])
+        f_peakdiff, h_peakdiff = float("nan"), float("nan")
+
+    def _abs_peak_f(arr):
+        a = np.abs(arr)[pos]
+        return float(fpos[np.argmax(a)]) if a.size and np.any(a > 0) else float("nan")
+
+    return {
+        "f": freqs, "d_re": d_re, "d_im": d_im,
+        "d_mag": np.abs(spec1) - np.abs(spec0), "d_complex_abs": d_complex_abs,
+        "peaks_f": peaks_f, "peaks_h": peaks_h,
+        "f_peakdiff": f_peakdiff, "h_peakdiff": h_peakdiff,
+        "re_peak_f": _abs_peak_f(d_re), "im_peak_f": _abs_peak_f(d_im),
+        "area_diff": float(scp.integrate.trapezoid(d_complex_abs, freqs)),
+    }
+
+
 def plot_odmr(mw_frequencies, pl_signal, field, rabi, ax=None, label=None,
               color=None, normalize=True, mark_resonances=True):
     """Plot an ODMR spectrum: (normalized) PL vs MW frequency, with the two Zeeman
@@ -50,7 +115,7 @@ def plot_odmr(mw_frequencies, pl_signal, field, rabi, ax=None, label=None,
     if ax is None:
         _, ax = plt.subplots(figsize=(14, 8))
     signal = max_reg(pl_signal) if normalize else pl_signal
-    ax.plot(mw_frequencies, signal, lw=4, label=label, color=color)
+    ax.plot(mw_frequencies, signal, lw=3, label=label, color=color)
     if mark_resonances:
         for res, name in ((D_GS - MU_E * field, r"$m_s=-1$"),
                           (D_GS + MU_E * field, r"$m_s=+1$")):

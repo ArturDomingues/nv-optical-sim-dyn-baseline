@@ -210,10 +210,6 @@ def compute_pl_preparations(model_label: str = "no-HF", field: float = 100.0,
     field_vec = B0(field, 0.0, 0.0)
     pump = P.odmr_pump_rate
 
-    # bright/dark readout references (masters contrast()) for contrast-normalizing the traces
-    s0, s1, _, _ = P.readout_contrast(model, initial_state(has_hf), pl_operator, field,
-                                      pump, pump, rabi)
-
     labels = [r"$|0\rangle$", r"$\frac{|0\rangle+|1\rangle}{\sqrt{2}}$", r"$|1\rangle$"]
     gs_states = [N1, (N1 + N2 + NC + NC.dag()) / 2, N2]  # ms0, superposition, ms-1
     if has_hf:
@@ -238,42 +234,102 @@ def compute_pl_preparations(model_label: str = "no-HF", field: float = 100.0,
             ti = tf
         prepared[lbl] = np.real(qt.expect(pl_operator, res.states))  # last (readout) segment
     return {"times": np.asarray(times), "labels": labels, "pure": pure, "prepared": prepared,
-            "field": field, "rabi": rabi, "model": model_label,
-            "s0": float(np.real(s0)), "s1": float(np.real(s1))}
+            "field": field, "rabi": rabi, "model": model_label}
 
 
 def compute_odmr(model_labels: list[str], field: float = P.odmr_field, n_points: int = 10,
-                 duration: float = 10.0, pulsed: bool = False, rabi: float | None = None) -> dict:
+                 duration: float = 10.0, pulsed: bool = False, rabi: float | None = None,
+                 es_windows: bool = False, return_readout_trace: bool = False) -> dict:
     """CW (or pulsed) ODMR PL vs frequency for the given models. ``rabi`` overrides the Rabi
-    frequency (e.g. pi/T2, 2pi/T2 variants); defaults to the ODMR Rabi."""
+    frequency (e.g. pi/T2, 2pi/T2 variants); defaults to the ODMR Rabi. ``es_windows=True`` adds
+    dense ±30 MHz sampling around the excited-state resonances (the ES dips at 506/1025 G in CW).
+    ``return_readout_trace=True`` additionally returns, per model, the per-frequency readout PL trace
+    and its time axis (``readout_traces``/``readout_times``/``t_readout``) so the spectrum can be
+    re-integrated over an SNR-optimal window via :func:`integrate_readout`."""
     om_r = P.odmr_rabi if rabi is None else rabi
-    mw_frequencies = P.odmr_frequency_sweep(field, n_points=n_points)
+    mw_frequencies = P.odmr_frequency_sweep(field, n_points=n_points, pulsed=pulsed,
+                                            es_windows=es_windows)
     field_vec = B0(field, 0.0, 0.0)
-    spectra = {}
+    t_readout = 6.0 if pulsed else duration
+    spectra: dict = {}
+    traces: dict = {}
+    trace_times: dict = {}
     for label in model_labels:
         model, has_hf = MODELS[label]
         exp_ops = measurement_operators(has_hf)
         state = initial_state(has_hf)
         if pulsed:
-            _, pl_signal, *_ = P.pulsed_odmr(10.0, 1.0, 6.0, mw_frequencies, model, state,
-                                             exp_ops, b=field_vec, om_r=om_r)
+            _, pl_signal, times, populations, _ = P.pulsed_odmr(
+                10.0, 1.0, 6.0, mw_frequencies, model, state, exp_ops, b=field_vec, om_r=om_r)
         else:
-            _, pl_signal, *_ = P.cw_odmr(duration, mw_frequencies, model, state, exp_ops,
-                                         b=field_vec, om_r=om_r)
+            _, pl_signal, times, populations, _ = P.cw_odmr(
+                duration, mw_frequencies, model, state, exp_ops, b=field_vec, om_r=om_r)
         spectra[label] = np.real(np.asarray(pl_signal))
-    return {"mw_frequencies": mw_frequencies, "field": field, "rabi": om_r,
-            "spectra": spectra, "pulsed": pulsed}
+        if return_readout_trace:
+            traces[label], trace_times[label] = _readout_traces(populations, times, pulsed,
+                                                                t_readout)
+    out = {"mw_frequencies": mw_frequencies, "field": field, "rabi": om_r,
+           "spectra": spectra, "pulsed": pulsed}
+    if return_readout_trace:
+        out["readout_traces"] = traces
+        out["readout_times"] = trace_times
+        out["t_readout"] = t_readout
+    return out
+
+
+def _readout_traces(populations, times, pulsed: bool, t_readout: float):
+    """Per-frequency readout-segment PL trace ``N4+N5+N6`` and a local time axis (starting at 0),
+    extracted from the populations/times a protocol already evolved (no extra mesolve). For pulsed
+    ODMR only the final ``t_readout`` laser segment is kept; for CW the whole evolution is the
+    measurement. Used by :func:`integrate_readout` to re-integrate over a shorter (SNR-optimal)
+    window without changing the dynamics."""
+    out_traces: list[np.ndarray] = []
+    out_times: list[np.ndarray] = []
+    if not pulsed:
+        t = np.asarray(times, dtype=float)
+        t = t - t[0]
+        for i in range(len(populations)):
+            pl = np.real(populations[i][3] + populations[i][4] + populations[i][5])
+            out_traces.append(np.asarray(pl, dtype=float))
+            out_times.append(t)
+    else:
+        for i in range(len(populations)):
+            pops = populations[i]
+            ti = np.asarray(times[i], dtype=float)
+            pl = np.real(pops[3] + pops[4] + pops[5])
+            mask = ti >= (ti[-1] - t_readout - 1e-9)  # keep the final readout laser segment
+            out_traces.append(np.asarray(pl, dtype=float)[mask])
+            out_times.append(ti[mask] - ti[mask][0])
+    return out_traces, out_times
+
+
+def integrate_readout(trace: np.ndarray, times: np.ndarray,
+                      window_us: float | None = None) -> float:
+    """Integrate a readout PL trace over the first ``window_us`` microseconds (``None`` -> the full
+    trace). Using the SNR-optimal readout time as ``window_us`` reproduces the spectrum that would be
+    obtained by integrating the signal only over that window, while the underlying dynamics stay the
+    same."""
+    trace = np.asarray(trace, dtype=float)
+    times = np.asarray(times, dtype=float)
+    if window_us is None:
+        return float(np.trapezoid(trace, times))
+    mask = times <= (times[0] + window_us + 1e-9)
+    if mask.sum() < 2:
+        return float(trace[0]) if trace.size else 0.0
+    return float(np.trapezoid(trace[mask], times[mask]))
 
 
 def compute_odmr_contrast(model_labels: list[str], field: float = P.odmr_field,
                           n_points: int = 10, duration: float = 10.0,
-                          pulsed: bool = False, rabi: float | None = None) -> dict:
+                          pulsed: bool = False, rabi: float | None = None,
+                          es_windows: bool = False) -> dict:
     """ODMR spectra plus the bright/dark readout references ``s0``/``s1`` per model, so the
     spectra can be contrast-normalized as ``max_reg((flur - s1)/(s0 - s1))`` (masters
     plots.ipynb:5177-5318). Returns the same payload as :func:`compute_odmr` with extra
     ``s0``/``s1`` dicts keyed by model label."""
     om_r = P.odmr_rabi if rabi is None else rabi
-    mw_frequencies = P.odmr_frequency_sweep(field, n_points=n_points)
+    mw_frequencies = P.odmr_frequency_sweep(field, n_points=n_points, pulsed=pulsed,
+                                            es_windows=es_windows)
     field_vec = B0(field, 0.0, 0.0)
     spectra, s0s, s1s = {}, {}, {}
     for label in model_labels:
@@ -297,10 +353,16 @@ def compute_odmr_contrast(model_labels: list[str], field: float = P.odmr_field,
 
 def compute_ramsey(model_labels: list[str], free_times: np.ndarray, field: float = 0.0,
                    t_prepare: float = 10.0, t_wait: float = 1.0, t_readout: float = 6.0,
-                   rabi: float | None = None) -> dict:
+                   rabi: float | None = None, retrack_drive: bool = True) -> dict:
     """Ramsey contrast-normalized signal vs interrogation time, for the given models.
-    ``rabi`` overrides the Rabi frequency (pi/T2, 2pi/T2, 10pi/T2 variants)."""
-    drive = P.D_GS - P.MU_E * field
+    ``rabi`` overrides the Rabi frequency (pi/T2, 2pi/T2, 10pi/T2 variants).
+
+    ``retrack_drive`` (default ``True``) sets the MW drive on resonance for the field
+    (``drive = D_GS - MU_E*field``); the fringe then sits at the hyperfine splitting and is ~field
+    independent. Set ``retrack_drive=False`` to **fix** the drive at the zero-field resonance
+    (``drive = D_GS``); the detuning is then ``MU_E*field`` so the fringe oscillates at ``MU_E*B`` and
+    the field is recoverable from a single spectrum (``B = f_fringe / MU_E``)."""
+    drive = (P.D_GS - P.MU_E * field) if retrack_drive else P.D_GS
     field_vec = B0(field, 0.0, 0.0)
     rabi = P.default_rabi if rabi is None else rabi
     signals = {}
@@ -317,7 +379,7 @@ def compute_ramsey(model_labels: list[str], free_times: np.ndarray, field: float
         signals[label] = {"signal": np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1)),
                           "has_hyperfine": has_hf}
     return {"free_times": np.asarray(free_times), "field": field, "rabi": rabi,
-            "signals": signals}
+            "retrack_drive": retrack_drive, "drive": float(drive), "signals": signals}
 
 
 def compute_pl_vs_b(model_labels: list[str], fields: np.ndarray | None = None,
@@ -428,7 +490,11 @@ def _benchmark_single(payload: tuple[str, float]) -> int:
 
 def compute_benchmark(model_labels: list[str] | None = None, runs: int = 8, repeats: int = 5,
                       field: float = 100.0) -> dict:
-    """Time ``runs`` sequences per model, serial vs parallel (loky), over ``repeats`` trials."""
+    """Time ``runs`` sequences per model, serial vs parallel (loky), over ``repeats`` trials.
+
+    The serial-vs-parallel ratio depends strongly on the OS (process spawn vs fork), so the platform
+    the timings were produced on is recorded in the returned ``platform``/``platform_system`` keys."""
+    import platform as _platform
     if model_labels is None:
         model_labels = ["no-HF", "Doherty", "Duarte"]
     results = {}
@@ -447,7 +513,8 @@ def compute_benchmark(model_labels: list[str] | None = None, runs: int = 8, repe
             "seq_mean": float(np.mean(seq_times)), "seq_std": float(np.std(seq_times)),
             "par_mean": float(np.mean(par_times)), "par_std": float(np.std(par_times)),
         }
-    return {"labels": model_labels, "results": results, "runs": runs, "repeats": repeats}
+    return {"labels": model_labels, "results": results, "runs": runs, "repeats": repeats,
+            "platform_system": _platform.system(), "platform": _platform.platform()}
 
 
 def compute_spin_echo(model_labels: list[str], echo_times: np.ndarray | None = None,
@@ -456,7 +523,7 @@ def compute_spin_echo(model_labels: list[str], echo_times: np.ndarray | None = N
     """Hahn echo: contrast-normalized signal vs total echo time, per model. ``rabi`` overrides the
     Rabi frequency (pi/T2, 2pi/T2, 10pi/T2 variants), matching the Ramsey multi-Rabi sweeps."""
     if echo_times is None:
-        echo_times = np.linspace(0.05, 5.0, 40)
+        echo_times = np.linspace(0.05, 5.0, 200)
     drive = P.D_GS - P.MU_E * field
     field_vec = B0(field, 0.0, 0.0)
     rabi = P.default_rabi if rabi is None else rabi
@@ -473,23 +540,26 @@ def compute_spin_echo(model_labels: list[str], echo_times: np.ndarray | None = N
                                              P.default_pump_rate, drive)
         signals[label] = np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1))
     return {"echo_times": np.asarray(echo_times), "field": field, "rabi": rabi,
-            "signals": signals}
+            "drive": float(drive), "signals": signals}
 
 
 def compute_transition_rate_comparison(field: float = 150.0, n_points: int = 15,
-                                       k_indices: list[int] | None = None) -> dict:
-    """CW-ODMR PL spectra for each K_S transition-rate set (sweeps the model's ``k_index``)."""
+                                       k_indices: list[int] | None = None,
+                                       model_label: str = "no-HF") -> dict:
+    """CW-ODMR PL spectra for each K_S transition-rate set (sweeps the model's ``k_index``) for a
+    single model, so the K_S comparison can be shown per model (no-HF / Doherty / Duarte)."""
     if k_indices is None:
         k_indices = list(range(len(K_S)))
     sweep = P.odmr_frequency_sweep(field, n_points=n_points)
-    exp_ops = measurement_operators(False)
-    state = initial_state(False)
+    model_fn, has_hf = MODELS[model_label]
+    exp_ops = measurement_operators(has_hf)
+    state = initial_state(has_hf)
     spectra = {}
     for k in k_indices:
-        model = partial(dynamics_no, k_index=k)
+        model = partial(model_fn, k_index=k)
         _, pl_signal, *_ = P.cw_odmr(10.0, sweep, model, state, exp_ops, b=B0(field, 0.0, 0.0))
         spectra[f"K_S[{k}]"] = np.real(pl_signal)
-    return {"mw_frequencies": sweep, "field": field, "spectra": spectra}
+    return {"mw_frequencies": sweep, "field": field, "spectra": spectra, "model": model_label}
 
 
 def compute_pure_vs_prepared(field: float = 150.0, n_points: int = 15) -> dict:
