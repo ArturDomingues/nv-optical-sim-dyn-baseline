@@ -364,6 +364,111 @@ def show_odmr_field_table(field: float, fits: dict, decimals: int = 5) -> None:
         f"ODMR field from dip split (B={field:.0f} G)", rows, first_col="Lineshape")))
 
 
+_2PI_TAG_LABEL = {"current": "current convention", "2pi": "static H ×2π (what-if)"}
+
+
+def show_odmr_2pi_table(summary: dict, decimals: int = 4) -> None:
+    """Render the ODMR 2π-comparison dip summary (from
+    :func:`plot_odmr_2pi_comparison_result`) as a Markdown table: per curve the detected
+    local minima (MHz, true axis) against the expected dips ``f± (± A_par/2)``."""
+    from IPython.display import Markdown, display
+
+    expected = ", ".join(f"{x:.{decimals}g}" for x in summary["dips_expected"])
+    rows = []
+    for curve, mins in summary["minima"].items():
+        proto, _, tag = curve.partition("_")
+        found = ", ".join(f"{x:.{decimals}g}" for x in mins) if mins else "—"
+        rows.append((f"{proto.upper()} — {_2PI_TAG_LABEL.get(tag, tag)}", "dips (MHz)",
+                     "detected local minima on the true MHz axis", expected, found))
+    title = (f"ODMR units-convention comparison — expected vs detected dips "
+             f"(B={summary['field']:.0f} G)")
+    display(Markdown(fit_comparison_table_markdown(title, rows, first_col="Curve")))
+
+
+def show_pl_2pi_table(contrast: dict, decimals: int = 4) -> None:
+    """Render the readout-contrast half of the PL 2π comparison (the ``summary`` returned by
+    :func:`plot_pl_2pi_comparison_result`) as a Markdown table: ``s0``, ``s1`` and the
+    derived contrast per convention."""
+    from IPython.display import Markdown, display
+
+    rows = []
+    for tag, c in contrast.items():
+        lbl = _2PI_TAG_LABEL.get(tag, tag)
+        rows.append((lbl, "s0", "bright (m_s=0) readout reference", "—",
+                     f"{c['s0']:.{decimals}g}"))
+        rows.append((lbl, "s1", "dark (π-pulsed) readout reference", "—",
+                     f"{c['s1']:.{decimals}g}"))
+        rows.append((lbl, "C", r"contrast $(s_0-s_1)/s_0$", "—", f"{c['C']:.{decimals}g}"))
+    display(Markdown(fit_comparison_table_markdown(
+        "Readout contrast — units-convention comparison", rows, first_col="Convention")))
+
+
+def show_ramsey_2pi_table(data: dict, top_n: int = 1, decimals: int = 4) -> None:
+    """Best-of-many Ramsey fits for both conventions of
+    :func:`compute_ramsey_2pi_comparison`, rendered as the usual expected-vs-calculated
+    Markdown table. Expected fringes come from the eigenvalue prediction — the observable
+    ``δ/2π`` for the current convention and the physical ``δ`` (×2π) for the fixed model;
+    decay times are expected at the Lindblad ``T2_GS`` in both."""
+    from IPython.display import Markdown, display
+
+    import core.plot_funcs as pf
+    from core.protocols.analysis import expected_fringes
+    from core.utils import stand
+
+    from .plots import _ramsey_fit_candidates
+
+    t = np.asarray(data["free_times"], dtype=float)
+    freqs, _ = expected_fringes("Doherty", data["field"], data["drive"])
+    f_pred = float(freqs[0]) if freqs.size else float("nan")
+    rows = []
+    for tag, factor in (("current", 1.0), ("2pi", 2 * np.pi)):
+        y = stand(np.real(np.asarray(data["signals"][tag])))
+        ranked = pf.best_fit(t, y, _ramsey_fit_candidates(t, y, "Doherty", data["field"],
+                                                          data["drive"]))
+        f_exp = f_pred * factor
+        expected = {"f": f"{f_exp:.{decimals}g}", "f1": f"{f_exp:.{decimals}g}",
+                    "f2": f"{f_exp:.{decimals}g}",
+                    "T2s": f"{T2_GS:.{decimals}g}", "tau": f"{T2_GS:.{decimals}g}"}
+        lbl = _2PI_TAG_LABEL[tag]
+        for r in ranked[:top_n]:
+            for p in r["param_names"]:
+                rows.append((lbl, f"{r['name']}: {p}", _param_meaning(r["name"], p),
+                             expected.get(p, "—"), _fmt_pair(r["params"][p])))
+            rows.append((lbl, "$R^2$", "goodness of fit", "—", f"{r['r2']:.4f}"))
+    title = (f"Ramsey units-convention comparison — best fits "
+             f"(Doherty, B={data['field']:.0f} G)")
+    display(Markdown(fit_comparison_table_markdown(title, rows, first_col="Convention")))
+
+
+def show_spin_echo_2pi_table(data: dict, top_n: int = 1, decimals: int = 4) -> None:
+    """Best-of-many echo fits for both conventions of
+    :func:`compute_spin_echo_2pi_comparison`, rendered as the usual Markdown table. The decay
+    time is Lindblad-side, so ``T2`` is expected at ``T2_GS`` in *both* conventions (the null
+    result); any fitted ESEEM ``f_m`` should scale ×2π between them."""
+    from IPython.display import Markdown, display
+
+    import core.plot_funcs as pf
+
+    from .plots import _spin_echo_candidates
+
+    t = np.asarray(data["echo_times"], dtype=float)
+    expected = {"tau": f"{T2_GS:.{decimals}g}", "T2": f"{T2_GS:.{decimals}g}", "p": "1"}
+    rows = []
+    for tag in ("current", "2pi"):
+        y = np.real(np.asarray(data["signals"][tag]))
+        ranked = pf.best_fit(t, y, _spin_echo_candidates(t, y))
+        lbl = _2PI_TAG_LABEL[tag]
+        for r in ranked[:top_n]:
+            for p in r["param_names"]:
+                rows.append((lbl, f"{r['name']}: {p}", _param_meaning(r["name"], p),
+                             expected.get(p, "—"), _fmt_pair(r["params"][p])))
+            rows.append((lbl, "$R^2$", "goodness of fit", "—", f"{r['r2']:.4f}"))
+    title = (f"Spin-echo units-convention comparison — best fits "
+             f"(Doherty, B={data['field']:.0f} G; $T_2$ expected at the Lindblad limit "
+             "in both)")
+    display(Markdown(fit_comparison_table_markdown(title, rows, first_col="Convention")))
+
+
 def show_benchmark_maps_table(data: dict) -> None:
     """Render the QuTiP map-backend timings (:func:`compute_benchmark_maps`) as a Markdown
     table: mean ± std per backend, speed-up vs ``serial_map``, and the platform (the winner

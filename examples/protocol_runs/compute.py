@@ -24,7 +24,9 @@ from core.models import (
     N6,
     NC,
     H_doh_hf,
+    H_no,
     L_doh_hf,
+    L_no,
     dynamics_doh_hf,
     dynamics_no,
 )
@@ -596,6 +598,29 @@ def dynamics_doh_2pi(dt, init_state, b=None, om_r=0.0, om=None, p=0.0, w_p=0.0,
     return tf, result
 
 
+def dynamics_no_2pi(dt, init_state, b=None, om_r=0.0, om=None, p=0.0, w_p=0.0,
+                    k_index: int = K_IND, ti: float = 0.0, mode: str = "Free",
+                    progress_bar: str = "OFF", i: int = 0):
+    """no-HF dynamics with the *static* Hamiltonian (and drive frequency) scaled by 2pi.
+
+    The 7-level analogue of :func:`dynamics_doh_2pi`, used by the populations appendix as a
+    null control: without hyperfine and with the drive retracked to resonance the detuning is
+    zero, so the two conventions should coincide.
+    """
+    two_pi = 2 * np.pi
+    drive_on = mode in ("MW", "Laser-MW")
+    pump_on = mode in ("Laser", "Laser-MW")
+    ham = H_no(b, om_r if drive_on else 0.0)
+    ham = [two_pi * ham[0], *ham[1:]]  # single static term (no nuclear part)
+    c_ops = L_no(w_p if pump_on else 0.0, k_index=k_index)
+    t_bins = 1000 if dt <= 5 else 5000
+    tf = ti + dt
+    result = qt.mesolve(ham, init_state, np.linspace(ti, tf, t_bins + 1), c_ops,
+                        args={"w": two_pi * (om if om is not None else 0.0), "p": p},
+                        options={"store_states": True})
+    return tf, result
+
+
 # Convention pair used by every per-tutorial 2pi-comparison appendix (Doherty only).
 _2PI_CONVENTIONS = (("current", dynamics_doh_hf), ("2pi", dynamics_doh_2pi))
 
@@ -671,22 +696,27 @@ def compute_odmr_2pi_comparison(field: float = 100.0, n_points: int | None = Non
 def compute_populations_2pi_comparison(field: float = 100.0, t_prepare: float = 10.0,
                                        t_wait: float = 1.0, mw_time: float = 5.0,
                                        t_readout: float = 6.0) -> dict:
-    """Population dynamics (Laser -> Free -> MW -> Laser), Doherty: current convention vs 2pi.
+    """Population dynamics (Laser -> Free -> MW -> Laser): current convention vs 2pi.
 
-    Laser/ISC segments are rate-driven and barely change; the MW segment differs because the
-    hyperfine detunings scale with the convention (±A_par/2 vs ±2pi*A_par/2 against the same
-    angular Rabi Omega_r) — see ``wiki/units-and-conventions.md``. Returns ``{times, tis, tfs,
-    populations: {current, 2pi}}`` with populations shaped ``(len(exp_ops), n_times)``.
+    Runs the Doherty pair (``current``/``2pi``) and, as a null control, the no-HF pair
+    (``nohf_current``/``nohf_2pi``): without hyperfine and with the retracked drive the
+    detuning is zero, so the no-HF conventions should coincide, while the Doherty MW segment
+    differs through the convention-scaled hyperfine detunings (±A_par/2 vs ±2pi*A_par/2
+    against the same angular Rabi Omega_r) — see ``wiki/units-and-conventions.md``.
+    Returns ``{times, tis, tfs, populations: {current, 2pi, nohf_current, nohf_2pi}}`` with
+    populations shaped ``(8, n_times)`` (n1..n7 + n_c).
     """
-    exp_ops = measurement_operators(True)
     drive = P.D_GS - P.MU_E * field
     rabi = P.odmr_rabi
     field_vec = B0(field, 0.0, 0.0)
     segments = [(t_prepare, "Laser", P.odmr_pump_rate), (t_wait, "Free", 0.0),
                 (mw_time, "MW", 0.0), (t_readout, "Laser", P.odmr_pump_rate)]
+    runs = [("current", dynamics_doh_hf, True), ("2pi", dynamics_doh_2pi, True),
+            ("nohf_current", dynamics_no, False), ("nohf_2pi", dynamics_no_2pi, False)]
     populations, times, tis, tfs = {}, None, [], []
-    for tag, model in _2PI_CONVENTIONS:
-        state = initial_state(True)
+    for tag, model, has_hf in runs:
+        exp_ops = measurement_operators(has_hf)
+        state = initial_state(has_hf)
         results, tis, tfs = [], [], []
         ti = 0.0
         for duration, mode, pump in tqdm(segments, desc=f"populations [{tag}]"):

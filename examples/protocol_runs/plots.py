@@ -541,32 +541,69 @@ def plot_populations_2pi_comparison_result(
         data: dict, save_as: str | None = "populations_2pi_doherty.png"):
     """Population dynamics, current vs 2pi convention (Doherty), 1x2 panels sharing y.
 
-    Each panel shows the ground-triplet populations (m_s = 0, -1, +1) and the excited-state
-    sum (the PL) vs time, with the segment boundaries (Laser | Free | MW | Laser) marked.
-    The Laser/ISC segments are rate-driven and nearly identical; the MW segment differs
-    through the convention-scaled hyperfine detunings (``wiki/units-and-conventions.md``).
+    Each panel shows the ground-triplet populations (``n1``/``n2``/``n3`` = m_s 0/-1/+1),
+    the **excited-state sum** ``n4+n5+n6`` (the dissertation separates the ES levels in the
+    main sections; the appendix only needs their total), the **metastable** singlet ``n7``,
+    and the driven-transition **coherence** ``n_c = <|-1><0|>`` (the m_s=0 <-> -1
+    off-diagonal element Magaletti plots — it grows while the MW builds the superposition
+    and vanishes under dephasing). Curve numbering/colors and the segment shading
+    (Laser ON / MS depl / MW ON) match the section plots (:func:`pf.plot_popul`).
+
+    Panels: Doherty current | Doherty x2pi | (when the cache carries the ``nohf_*`` runs) the
+    **no-HF null control** with both conventions overlaid (solid = current, dashed = x2pi) —
+    without hyperfine and with the retracked drive the detuning is zero, so the two must
+    coincide. The Laser/ISC segments are rate-driven and nearly identical everywhere; only
+    the Doherty MW segment differs (``wiki/units-and-conventions.md``).
     """
     t = np.asarray(data["times"], dtype=float)
-    curves = [(0, r"$m_s{=}0$", "dodgerblue"), (1, r"$m_s{=}{-}1$", "chocolate"),
-              (2, r"$m_s{=}{+}1$", "forestgreen")]
+    # same index -> color mapping as pf.plot_popul: n_i -> colors[i-1], n_c -> colors[-1]
+    curves = [(0, r"$n_1$ ($m_s{=}0$)"), (1, r"$n_2$ ($m_s{=}{-}1$)"),
+              (2, r"$n_3$ ($m_s{=}{+}1$)"), (6, r"$n_7$ (metastable)")]
+    # segment shading, same scheme as pf.plot_popul (sequence: Laser, Free, MW, Laser)
+    shade_cycle = [("Laser ON", "palegreen"), ("MS depl", "lightblue"), ("MW ON", "orchid")]
+    has_nohf = "nohf_current" in data["populations"]
+
+    def draw_curves(ax, colors, pops, ls="-", labeled=True):
+        for k, lbl in curves:
+            ax.plot(t, pops[k], lw=2, ls=ls, color=colors[k], label=lbl if labeled else None)
+        ax.plot(t, pops[3] + pops[4] + pops[5], lw=2, ls=ls, color=colors[3],
+                label=r"$n_4{+}n_5{+}n_6$ (ES sum)" if labeled else None)
+        ax.plot(t, pops[7], lw=2, ls=ls, color=colors[-1],
+                label=r"$n_c$ (0,-1 coherence)" if labeled else None)
+
+    def draw_shading(ax, labeled=True):
+        counts: dict[str, int] = {}
+        for n, (t0, t1) in enumerate(zip(data["tis"], data["tfs"])):
+            name, color = shade_cycle[n % 3]
+            counts[name] = counts.get(name, 0) + 1
+            ax.axvspan(t0, t1, color=color, alpha=0.5 ** counts[name],
+                       label=f"{name} #{counts[name]}" if labeled else None)
 
     def build():
-        fig, axes = plt.subplots(1, 2, figsize=(15, 5.5), sharey=True)
-        for ax, tag in zip(axes, ("current", "2pi")):
-            pops = np.asarray(data["populations"][tag])
-            for k, lbl, color in curves:
-                ax.plot(t, pops[k], lw=2, color=pf.theme_tune(color), label=lbl)
-            ax.plot(t, pops[3] + pops[4] + pops[5], lw=2, ls=":",
-                    color=pf.theme_tune("mediumpurple"), label="ES sum (PL)")
-            for x in data["tis"][1:]:
-                ax.axvline(x, ls="dotted", color="grey", lw=1.2)
+        colors = pf.theme_colors()
+        n_panels = 3 if has_nohf else 2
+        fig, axes = plt.subplots(1, n_panels, figsize=(7 * n_panels, 5.5), sharey=True)
+        for ax, tag in zip(axes[:2], ("current", "2pi")):
+            draw_curves(ax, colors, np.asarray(data["populations"][tag]))
+            draw_shading(ax)
             ax.set_xlabel(r"t ($\mu$s)", fontsize=14)
-            ax.set_title(_2PI_STYLE[tag][2], fontsize=14)
+            ax.set_title(f"Doherty — {_2PI_STYLE[tag][2]}", fontsize=13)
             ax.minorticks_on()
-            pf.place_legend(ax, fontsize=10)
+            pf.place_legend(ax, fontsize=8)
+        if has_nohf:
+            ax = axes[2]
+            draw_curves(ax, colors, np.asarray(data["populations"]["nohf_current"]))
+            draw_curves(ax, colors, np.asarray(data["populations"]["nohf_2pi"]),
+                        ls="--", labeled=False)
+            draw_shading(ax, labeled=False)
+            ax.set_xlabel(r"t ($\mu$s)", fontsize=14)
+            ax.set_title("no-HF null control\n(solid: current, dashed: ×2π — coincide)",
+                         fontsize=12)
+            ax.minorticks_on()
+            pf.place_legend(ax, fontsize=8)
         axes[0].set_ylabel("population", fontsize=14)
-        fig.suptitle(f"Populations — units convention comparison (Doherty, "
-                     f"B={data['field']:.0f} G)", fontsize=15)
+        fig.suptitle(f"Populations — units convention comparison "
+                     f"(B={data['field']:.0f} G)", fontsize=15)
         fig.tight_layout(rect=(0, 0, 1, 0.92))
         return fig
     return save_both_themes(build, save_as) if save_as else build()
