@@ -7,7 +7,7 @@ import numpy as np
 
 import core.plot_funcs as pf
 from core import protocols as P
-from core.constants import T2_GS
+from core.constants import A_GS, T2_GS
 from core.plot_funcs.spectra import (
     _decay_time_guess,
     _fringe_frequency_guess,
@@ -439,6 +439,61 @@ def plot_odmr_snr_window_result(data: dict, window_us: float,
         fig.tight_layout(rect=(0, 0, 1, 0.93))
         return fig
     return save_both_themes(build, save_as) if save_as else build()
+
+
+def plot_odmr_2pi_comparison_result(data: dict,
+                                    save_as: str | None = "odmr_2pi_hyperfine_b100.png"):
+    """Current-convention vs 2pi-fixed ODMR profiles around one resonance (Tutorial 5 appendix).
+
+    Two panels (CW | pulsed), each overlaying the normalized spectra of the shipped units
+    convention and the what-if 2pi-scaled static Hamiltonian
+    (:func:`compute_odmr_2pi_comparison`), vs ``f - f0``. Dotted markers sit at the expected
+    N-15 hyperfine dips ``f0 ± A_GS_par/2`` (and at ``f0``). Dip positions are
+    convention-immune; only the widths (and hence the doublet visibility) differ — see
+    ``wiki/units-and-conventions.md``.
+
+    Returns ``(fig, summary)``; ``summary["minima"]`` maps each curve to the ``f - f0`` (MHz)
+    positions of its interior local minima, so doublet resolution is reported numerically.
+    """
+    freqs = np.asarray(data["mw_frequencies"], dtype=float)
+    df = freqs - data["f0"]
+    half_split = A_GS[0] / 2
+
+    def norm(y):
+        y = np.asarray(y, dtype=float)
+        span = y.max() - y.min()
+        return (y - y.min()) / span if span > 0 else y * 0.0
+
+    minima = {}
+    for name, y in data["curves"].items():
+        yn = norm(y)
+        idx = [i for i in range(1, len(yn) - 1) if yn[i] < yn[i - 1] and yn[i] < yn[i + 1]]
+        minima[name] = [float(df[i]) for i in idx]
+    summary = {"minima": minima, "hyperfine_dips_expected": [-half_split, half_split],
+               "field": data["field"], "rabi": data["rabi"], "f0": data["f0"]}
+
+    def build():
+        fig, axes = plt.subplots(1, 2, figsize=(15, 5.5), sharey=True)
+        for ax, proto in zip(axes, ("cw", "pulsed")):
+            ax.plot(df, norm(data["curves"][f"{proto}_current"]), "o-", lw=2, ms=4,
+                    color=pf.theme_tune("dodgerblue"), label="current convention")
+            ax.plot(df, norm(data["curves"][f"{proto}_2pi"]), "s-", lw=2, ms=4,
+                    color=pf.theme_tune("chocolate"), label=r"static $H \times 2\pi$ (what-if)")
+            for x in (-half_split, half_split):
+                ax.axvline(x, ls="dotted", color="grey", lw=1.5)
+            ax.axvline(0.0, ls="dashed", color="grey", lw=1.0, alpha=0.6)
+            ax.set_xlabel(r"$f - f_0$ (MHz)", fontsize=14)
+            ax.set_title(f"{proto.upper()} ODMR", fontsize=14)
+            ax.minorticks_on()
+            pf.place_legend(ax, fontsize=10)
+        axes[0].set_ylabel("PL (normalized)", fontsize=14)
+        fig.suptitle(rf"Units convention vs hyperfine visibility — Doherty, "
+                     rf"B={data['field']:.0f} G, $\Omega_r$={data['rabi']:.2f} rad/$\mu$s "
+                     rf"(dotted: $f_0 \pm A_\parallel/2$)", fontsize=14)
+        fig.tight_layout(rect=(0, 0, 1, 0.92))
+        return fig
+    fig = save_both_themes(build, save_as) if save_as else build()
+    return fig, summary
 
 
 def plot_ramsey_result(data: dict, save_as: str | None = "ramsey.png"):

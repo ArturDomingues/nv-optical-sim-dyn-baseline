@@ -57,6 +57,7 @@ def main() -> None:
     _do("odmr", lambda: E.compute_odmr(ALL_MODELS, n_points=6))
     _do("odmr_pulsed", lambda: E.compute_odmr(["no-HF"], n_points=6, pulsed=True))
     _do("odmr_contrast", lambda: E.compute_odmr_contrast(ALL_MODELS, n_points=6))
+    _do("odmr_2pi_hyperfine_b100", lambda: E.compute_odmr_2pi_comparison(n_points=5))
 
     _do("ramsey", lambda: E.compute_ramsey(ALL_MODELS, np.linspace(0.05, 5.0, 6)))
     _do("ramsey_field_Doherty_b100", lambda: E.compute_ramsey(

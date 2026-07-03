@@ -11,7 +11,23 @@ from tqdm.auto import tqdm
 
 import core.plot_funcs as pf
 from core import protocols as P
-from core.models import B0, D_ES, ID_N15, K_IND, K_S, N1, N2, N4, N5, N6, NC, dynamics_no
+from core.models import (
+    B0,
+    D_ES,
+    ID_N15,
+    K_IND,
+    K_S,
+    N1,
+    N2,
+    N4,
+    N5,
+    N6,
+    NC,
+    H_doh_hf,
+    L_doh_hf,
+    dynamics_doh_hf,
+    dynamics_no,
+)
 from core.utils import superposition_label
 
 from ._infra import (
@@ -543,6 +559,92 @@ def compute_spin_echo(model_labels: list[str], echo_times: np.ndarray | None = N
         signals[label] = np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1))
     return {"echo_times": np.asarray(echo_times), "field": field, "rabi": rabi,
             "drive": float(drive), "signals": signals}
+
+
+def _doherty_2pi_dynamics(k_index: int = K_IND):
+    """Doherty dynamics with the *static* Hamiltonian (and the drive frequency) scaled by 2pi.
+
+    What-if variant for the Tutorial 5 appendix on the units convention
+    (``wiki/units-and-conventions.md``): QuTiP expects angular frequencies, so a fully
+    physical model needs the static linear-MHz constants multiplied by 2pi. The drive
+    *coupling* ``om_r`` is already angular and every Lindblad rate is already a linear
+    us^-1 rate, so both stay untouched. The shipped ``core.models`` keep the documented
+    convention — this wrapper exists only for the comparison and never replaces them.
+    """
+    two_pi = 2 * np.pi
+
+    def dyn(dt, init_state, b=None, om_r=0.0, om=None, p=0.0, w_p=0.0,
+            k_index=k_index, ti=0.0, mode="Free", progress_bar="OFF", i=0):
+        drive_on = mode in ("MW", "Laser-MW")
+        pump_on = mode in ("Laser", "Laser-MW")
+        ham = H_doh_hf(b, om_r if drive_on else 0.0)
+        ham = [two_pi * ham[0], two_pi * ham[1], *ham[2:]]  # NV static + nuclear Zeeman terms
+        c_ops = L_doh_hf(w_p if pump_on else 0.0, k_index=k_index)
+        t_bins = 1000 if dt <= 5 else 5000
+        tf = ti + dt
+        result = qt.mesolve(ham, init_state, np.linspace(ti, tf, t_bins + 1), c_ops,
+                            args={"w": two_pi * (om if om is not None else 0.0), "p": p},
+                            options={"store_states": True})
+        return tf, result
+
+    return dyn
+
+
+def compute_odmr_2pi_comparison(field: float = 100.0, span: float = 5.0, n_points: int = 41,
+                                rabi: float | None = None, k_index: int = K_IND) -> dict:
+    """CW + pulsed ODMR around one resonance: current units convention vs a 2pi-fixed model.
+
+    Sweeps ``n_points`` MW frequencies over ``f0 ± span`` (MHz) around the lower Zeeman
+    resonance ``f0 = D_GS - MU_E*field`` with the Doherty (14-level) model, once with the
+    shipped convention and once with the static Hamiltonian scaled by 2pi
+    (:func:`_doherty_2pi_dynamics`). Dip *positions* are convention-immune; dip *widths* on
+    the physical axis shrink ~2pi with the fix, which is what decides whether the N-15
+    hyperfine doublet (split A_GS_par ~ 3 MHz, dips at f0 ± A_par/2) resolves.
+
+    ``rabi`` defaults to ``pi/T2_GS`` (low power broadening — at the default 15.7 rad/us even
+    the 2pi-fixed doublet stays buried). Loops are serial on purpose (cheap on cores); only
+    the PL scalars are kept (no state stacks), so memory stays flat.
+
+    Returns ``{mw_frequencies, f0, field, rabi, curves}`` with ``curves`` keyed
+    ``{cw,pulsed}_{current,2pi}``.
+    """
+    f0 = P.D_GS - P.MU_E * field
+    freqs = np.linspace(f0 - span, f0 + span, n_points)
+    rabi = (np.pi / 1.5) if rabi is None else rabi  # pi/T2_GS
+    b = B0(field, 0.0, 0.0)
+    state = initial_state(True)
+    exp_ops = measurement_operators(True)
+    pl_op = exp_ops[3] + exp_ops[4] + exp_ops[5]
+
+    def cw_point(model, w):
+        _, res = model(10.0, state, b=b, om_r=rabi, om=w,
+                       w_p=P.odmr_pump_rate / P.odmr_pump_factor, ti=0.0,
+                       mode="Laser-MW", progress_bar="OFF")
+        return float(np.real(np.sum(qt.expect(pl_op, res.states))))
+
+    def pulsed_point(model, w):
+        # laser prep -> free -> pi pulse -> laser readout; PL summed over all segments,
+        # matching P.pulsed_odmr_serial
+        segments = [(5.0, "Laser", P.default_pump_rate), (0.5, "Free", 0.0),
+                    (np.pi / rabi, "MW", 0.0), (4.0, "Laser", P.odmr_pump_rate)]
+        s, ti, pl = state, 0.0, 0.0
+        for dt, mode, pump in segments:
+            ti, res = model(dt, s, b=b, om_r=rabi, om=w, w_p=pump,
+                            ti=ti, mode=mode, progress_bar="OFF")
+            pl += float(np.real(np.sum(qt.expect(pl_op, res.states))))
+            s = res.states[-1]
+        return pl
+
+    models = {"current": partial(dynamics_doh_hf, k_index=k_index),
+              "2pi": _doherty_2pi_dynamics(k_index)}
+    curves = {}
+    for tag, model in models.items():
+        curves[f"cw_{tag}"] = np.array(
+            [cw_point(model, w) for w in tqdm(freqs, desc=f"CW ODMR [{tag}]")])
+        curves[f"pulsed_{tag}"] = np.array(
+            [pulsed_point(model, w) for w in tqdm(freqs, desc=f"pulsed ODMR [{tag}]")])
+    return {"mw_frequencies": freqs, "f0": float(f0), "field": float(field),
+            "rabi": float(rabi), "curves": curves}
 
 
 def compute_transition_rate_comparison(field: float = 150.0, n_points: int = 15,
