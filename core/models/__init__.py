@@ -12,7 +12,7 @@ while QuTiP propagates ``exp(-iHt)`` (angular units). Resonance conditions self-
 free-precession phases evolve a factor 2*pi slower than physical — a detuning ``delta`` (in
 constant units) oscillates at ``delta/2pi`` MHz on the us time axis. Lindblad rates are
 linear (us^-1) and correct as written. Use :mod:`core.protocols.analysis` for conversions;
-full discussion in ``wiki/units-and-conventions.md`` and the README.
+full discussion in the README, section "Units convention".
 """
 # ruff: noqa: F403
 

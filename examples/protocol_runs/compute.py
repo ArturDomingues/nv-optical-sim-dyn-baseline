@@ -386,7 +386,7 @@ def compute_ramsey(model_labels: list[str], free_times: np.ndarray, field: float
     detuning and carries no information about B. Set ``retrack_drive=False`` to **fix** the
     drive at the zero-field resonance (``drive = D_GS``); the detuning is then ``MU_E*field``,
     observable as a fringe at ``MU_E*B/2pi`` MHz (units convention — see
-    ``wiki/units-and-conventions.md``), so the field is recoverable from a single sweep via
+    the README section "Units convention"), so the field is recoverable from a single sweep via
     :func:`core.protocols.analysis.field_from_fringe` (``B = 2pi*f_fringe/MU_E``)."""
     drive = (P.D_GS - P.MU_E * field) if retrack_drive else P.D_GS
     field_vec = B0(field, 0.0, 0.0)
@@ -576,7 +576,7 @@ def dynamics_doh_2pi(dt, init_state, b=None, om_r=0.0, om=None, p=0.0, w_p=0.0,
     """Doherty dynamics with the *static* Hamiltonian (and the drive frequency) scaled by 2pi.
 
     What-if variant for the per-tutorial units-convention appendices
-    (``wiki/units-and-conventions.md``): QuTiP expects angular frequencies, so a fully
+    (the README section "Units convention"): QuTiP expects angular frequencies, so a fully
     physical model needs the static linear-MHz constants multiplied by 2pi. The drive
     *coupling* ``om_r`` is already angular and every Lindblad rate is already a linear
     us^-1 rate, so both stay untouched. Same keyword API as ``dynamics_doh_hf``; top-level
@@ -702,7 +702,7 @@ def compute_populations_2pi_comparison(field: float = 100.0, t_prepare: float = 
     (``nohf_current``/``nohf_2pi``): without hyperfine and with the retracked drive the
     detuning is zero, so the no-HF conventions should coincide, while the Doherty MW segment
     differs through the convention-scaled hyperfine detunings (±A_par/2 vs ±2pi*A_par/2
-    against the same angular Rabi Omega_r) — see ``wiki/units-and-conventions.md``.
+    against the same angular Rabi Omega_r) — see the README section "Units convention".
     Returns ``{times, tis, tfs, populations: {current, 2pi, nohf_current, nohf_2pi}}`` with
     populations shaped ``(8, n_times)`` (n1..n7 + n_c).
     """

@@ -137,7 +137,7 @@ def plot_ramsey(free_times, signal, field, rabi, ax=None, label=None, has_hyperf
     (hyperfine), returning the fit params.
 
     The fringe oscillates at the drive-transition **detuning** (Ramsey 1950; Krantz 2019,
-    Eq. (44)). Under the package convention (``wiki/units-and-conventions.md``) the fitted
+    Eq. (44)). Under the package convention (the README section "Units convention") the fitted
     angular frequency ``om`` (rad/us) numerically equals the physical detuning in constant
     units (MHz), and the observable fringe is ``om/2pi`` MHz. The hyperfine fit therefore
     also returns ``f_fringe`` (MHz, as read off an FFT), ``detuning`` (constant units) and

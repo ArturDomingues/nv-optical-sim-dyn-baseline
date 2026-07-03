@@ -214,7 +214,7 @@ def show_spin_echo_table(data: dict, fits: dict, decimals: int = 4) -> None:
     """Render the spin-echo best-fit summary inline (Markdown): per model the winning function,
     R² and its fitted params. Decay times (``T2``/``tau``) are compared against the Lindblad
     ``T2_GS`` — the echo cannot exceed it under Markovian dephasing (see
-    ``wiki/hahn-echo-analysis.md``); other params have no simulation input (``—``)."""
+    the README section "Analysis methods" and Tutorial 7); other params have no simulation input (``—``)."""
     from IPython.display import Markdown, display
 
     rows = []
@@ -318,7 +318,7 @@ def show_spin_echo_field_table(summary: dict, model_label: str | None = None,
                                decimals: int = 4) -> None:
     """Render the spin-echo observables-vs-field table from
     :func:`plot_spin_echo_field_sweep_result`. The echo refocuses static detunings, so there
-    is no fringe-based field inference here (see ``wiki/hahn-echo-analysis.md``); per field
+    is no fringe-based field inference here (see the README section "Analysis methods" and Tutorial 7); per field
     the table reports the winning fit, ``T2`` against the Lindblad ``T2_GS``, the stretch
     exponent ``p`` and — when the ESEEM candidate wins — the envelope-modulation frequency
     ``f_m`` and depth."""

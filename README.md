@@ -59,16 +59,22 @@ Tutorial 1's shows the exact frequency-domain invariance.
 ## Analysis methods (Ramsey / spin echo)
 
 - **Ramsey (Tutorial 6):** the fringe oscillates at the drive–transition **detuning**
-  (Ramsey 1950; Krantz et al. 2019, Eq. (44)). Fits: `A + B·e^(−τ/T₂*)·cos(2πfτ+φ)` and a
-  two-line FID under a stretched envelope (Barry et al. 2020, Sec. I.E). Expected fringes come
-  from diagonalizing the model's ground-state Hamiltonian. Field inference uses **fixed-drive**
-  runs (`retrack_drive=False`), where B follows exactly from the fringe; the retracked-drive
-  fringe is field-independent and is shown as a negative control.
+  (Ramsey 1950; Krantz et al. 2019, Eq. (44)). Fits (`core/utils.py`): `ramsey_decay` =
+  `A + B·e^(−τ/T₂*)·cos(2πfτ+φ)` and the two-line FID `two_cos_decay` under a stretched
+  envelope (Barry et al. 2020, Sec. I.E). Expected fringes come from diagonalizing the model's
+  ground-state Hamiltonian (`core/protocols/analysis.py::expected_fringes`); with the drive
+  retracked to resonance it sits at the **center of the ¹⁵N doublet**, so the hyperfine fringe
+  is the **A∥/2** detuning (≈ 1.5 MHz, observable at A∥/4π under the units convention above),
+  not A∥. Field inference uses **fixed-drive** runs (`retrack_drive=False`), where B follows
+  exactly from the fringe (`field_from_fringe`, B = 2πΔf/μₑ); the retracked-drive fringe is
+  field-independent and is shown as a negative control.
 - **Spin echo (Tutorial 7):** the central π pulse refocuses static detunings (Hahn 1950); the
-  envelope is fit with `A + B·e^(−(t/T₂)^p)` and an ESEEM-modulated variant (Rowan, Hahn & Mims
-  1965). Because the models dephase through Markovian Lindblad operators (white noise), the echo
-  T₂ equals the Lindblad T₂ — the experimental T₂ ≫ T₂* extension requires slow bath noise that a
-  time-independent Lindblad model does not contain, and the tutorial says so explicitly.
+  envelope is fit with `echo_decay` = `A + B·e^(−(t/T₂)^p)` and the ESEEM-modulated
+  `eseem_echo` (Rowan, Hahn & Mims 1965 — echo-envelope modulation lives at nuclear-transition
+  frequencies, so no magnetic field can be read from a fringe slope). Because the models
+  dephase through Markovian Lindblad operators (white noise), the echo T₂ equals the Lindblad
+  T₂ — the experimental T₂ ≫ T₂* extension requires slow bath noise that a time-independent
+  Lindblad model does not contain, and the tutorial says so explicitly.
 
 ## Data
 

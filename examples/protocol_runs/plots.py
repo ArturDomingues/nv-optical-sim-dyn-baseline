@@ -451,7 +451,7 @@ def plot_odmr_2pi_comparison_result(data: dict,
     spectra. Dashed markers sit at the Zeeman resonances ``f± = D_GS ± MU_E*B`` and dotted
     ones at their N-15 hyperfine satellites ``f± ± A_GS_par/2``. Dip positions are
     convention-immune; only the widths (and hence the doublet visibility) differ — see
-    ``wiki/units-and-conventions.md``.
+    the README section "Units convention".
 
     Returns ``(fig, summary)``; ``summary["minima"]`` maps each curve to the absolute MHz
     positions of its interior local minima, so doublet resolution is reported numerically
@@ -553,7 +553,7 @@ def plot_populations_2pi_comparison_result(
     **no-HF null control** with both conventions overlaid (solid = current, dashed = x2pi) —
     without hyperfine and with the retracked drive the detuning is zero, so the two must
     coincide. The Laser/ISC segments are rate-driven and nearly identical everywhere; only
-    the Doherty MW segment differs (``wiki/units-and-conventions.md``).
+    the Doherty MW segment differs (the README section "Units convention").
     """
     t = np.asarray(data["times"], dtype=float)
     # same index -> color mapping as pf.plot_popul: n_i -> colors[i-1], n_c -> colors[-1]
@@ -793,7 +793,7 @@ def _resolvable_expected_fringes(model_label: str, field: float, drive: float,
 def _ramsey_fit_candidates(t, y, model_label: str, field: float, drive: float):
     """(name, func, param_names, guess) candidates for a Ramsey fringe.
 
-    Physical models (see ``wiki/ramsey-analysis.md``): a single-detuning damped cosine
+    Physical models (see the README section "Analysis methods" and Tutorial 6): a single-detuning damped cosine
     (:func:`ramsey_decay`, Krantz 2019 Eq. (44)), a two-line FID (:func:`two_cos_decay`,
     Barry 2020 Sec. I.E) and decay-only null models. Fringe seeds come from the signal FFT
     with the eigenvalue prediction of :func:`core.protocols.analysis.expected_fringes` as
@@ -890,7 +890,7 @@ def plot_ramsey_field_comparison_result(zero_data: dict, field_data: dict, model
 
     With a **retracked** drive this is a negative control: the drive follows the resonance, so
     the fringe stays at the (field-independent) hyperfine detuning and ``delta_f ~ 0`` — B is
-    fundamentally not recoverable from the fringe (see ``wiki/ramsey-analysis.md``). With a
+    fundamentally not recoverable from the fringe (see the README section "Analysis methods" and Tutorial 6). With a
     **fixed** drive the fringe shift measures the field directly. Left panel overlays the two
     standardized signals vs ``tau``; middle their FFTs; right the complex spectrum difference.
 
@@ -979,7 +979,7 @@ def plot_ramsey_field_sweep_result(zero_data: dict, field_datas: dict, model_lab
 
     With the drive fixed at the zero-field resonance the addressed transition detunes by
     ``MU_E*B``, so the observable fringe follows the parameter-free theory line
-    ``f(B) = f(0) + MU_E*B/2pi`` (see ``wiki/units-and-conventions.md``) and each field is
+    ``f(B) = f(0) + MU_E*B/2pi`` (see the README section "Units convention") and each field is
     inferred directly as ``B = 2pi*(f(B) - f(0))/MU_E``
     (:func:`core.protocols.analysis.field_from_fringe`) — no empirical slope calibration.
     A linear fit of fringe-vs-B is still drawn as a *consistency check*: its slope should
@@ -1189,7 +1189,7 @@ def plot_benchmark_result(data: dict, save_as: str | None = "benchmark.png"):
 def _spin_echo_candidates(t, y):
     """(name, func, param_names, guess) candidates for a Hahn-echo decay.
 
-    Physical models (see ``wiki/hahn-echo-analysis.md``): the stretched-exponential envelope
+    Physical models (see the README section "Analysis methods" and Tutorial 7): the stretched-exponential envelope
     (:func:`echo_decay`, Barry 2020 Eq. (13)) with a plain exponential as the p = 1 null
     model, plus the ESEEM-modulated form (:func:`eseem_echo`, Rowan-Hahn-Mims 1965) whose
     modulation frequency seeds from the FFT peak. ``T2`` seeds from the Lindblad ``T2_GS``."""
@@ -1210,7 +1210,7 @@ def plot_spin_echo_result(data: dict, fit: bool = True, save_as: str | None = "s
     per curve (stretched envelope / ESEEM-modulated / plain exponential; see
     :func:`_spin_echo_candidates`) and the lowest reduced-chi-square model is overlaid. The
     fitted ``T2`` compares directly to the Lindblad ``T2_GS`` — in these Markovian models the
-    echo cannot decay slower than that (``wiki/hahn-echo-analysis.md``). The returned ``fits``
+    echo cannot decay slower than that (the README section "Analysis methods" and Tutorial 7). The returned ``fits``
     dict is ``{label: {"model", "r2", "params"}}``. With ``fit=False`` the raw curves are
     plotted and only ``fig`` is returned."""
     fits: dict = {}
@@ -1289,7 +1289,7 @@ def plot_spin_echo_field_sweep_result(zero_data: dict, field_datas: dict, model_
 
     The echo refocuses static detunings, so unlike Ramsey it carries **no** fringe at the
     electron detuning and no B can be inferred from a fringe slope. What remains per field
-    (see ``wiki/hahn-echo-analysis.md``): the decay time ``T2`` — in these Lindblad models
+    (see the README section "Analysis methods" and Tutorial 7): the decay time ``T2`` — in these Lindblad models
     expected to stay at the Markovian ``T2_GS`` at every field — and, if the ESEEM candidate
     wins the ranking with meaningful amplitude, the envelope-modulation frequency ``f_m``
     (nuclear-transition scale, Rowan-Hahn-Mims 1965).

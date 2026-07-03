@@ -8,7 +8,7 @@ Sequences follow the textbook forms (Ramsey, Phys. Rev. 78, 695 (1950); Hahn, Ph
 
 Pulse durations come from the angular Rabi frequency ``om_r`` (rad/us): ``t_pi = pi/om_r``.
 For how fringe frequencies in the returned signals relate to physical detunings, see
-:mod:`core.protocols.analysis` and ``wiki/units-and-conventions.md``.
+:mod:`core.protocols.analysis` and the README section "Units convention".
 
 Provenance: neither protocol appears in the dissertation. The Ramsey simulation was already
 written and run by the author while the dissertation was being finalized (there was no time to
@@ -155,7 +155,7 @@ def spin_echo(
     """One Hahn spin-echo sequence with total free evolution ``echo_time``.
 
     The central pi pulse splits the free evolution into two equal halves and refocuses
-    dephasing from static detunings (Hahn 1950); see ``wiki/hahn-echo-analysis.md`` for what
+    dephasing from static detunings (Hahn 1950); see the README section "Analysis methods" and Tutorial 7 for what
     that implies under purely Markovian (Lindblad) dephasing. Parameters are as in
     :func:`ramsey`, with ``echo_time`` the *total* free-evolution time.
 

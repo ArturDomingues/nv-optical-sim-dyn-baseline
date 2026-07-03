@@ -1,6 +1,6 @@
 """Expected coherence-signal frequencies from the model Hamiltonians.
 
-Owns the package's frequency-observation rule (see ``wiki/units-and-conventions.md``): the
+Owns the package's frequency-observation rule (see the README section "Units convention"): the
 model Hamiltonians carry linear-frequency constants (MHz) where QuTiP expects angular
 frequencies (rad/us), so a drive-transition detuning of ``delta`` (in constant units)
 appears in the simulated time-domain signal at ``delta / 2pi`` MHz. The helpers here
