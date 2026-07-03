@@ -10,8 +10,11 @@ Pulse durations come from the angular Rabi frequency ``om_r`` (rad/us): ``t_pi =
 For how fringe frequencies in the returned signals relate to physical detunings, see
 :mod:`core.protocols.analysis` and ``wiki/units-and-conventions.md``.
 
-These protocols were simulated (but not analyzed) in the dissertation; the analysis lives in
-Tutorials 6-7 and ``examples/protocol_runs``.
+Provenance: neither protocol appears in the dissertation. The Ramsey simulation was already
+written and run by the author while the dissertation was being finalized (there was no time to
+analyze and include it); the spin echo was planned by the author and its implementation was
+organized with AI assistance for this repository. The analysis for both lives in Tutorials 6-7
+and ``examples/protocol_runs`` (see the README "AI Use Disclaimer" for scope of validation).
 """
 
 from __future__ import annotations
