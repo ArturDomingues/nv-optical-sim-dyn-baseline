@@ -469,6 +469,14 @@ def test_dynamics_doh_2pi_picklable():
     pickle.dumps(E.dynamics_doh_2pi)  # loky needs a top-level (non-closure) callable
 
 
+def test_resolve_map_backends():
+    from core.protocols.maps import MAP_BACKENDS, resolve_map
+    for name in MAP_BACKENDS:
+        assert callable(resolve_map(name))
+    with pytest.raises(ValueError):
+        resolve_map("threads")  # not a qutip map backend
+
+
 # --------------------------------------------------------------------------- optimizers
 
 

@@ -41,12 +41,14 @@ matters.
 
 ## Performance / parallelism
 
-Protocol sweeps can run **parallel** (`qt.loky_pmap`, one worker process per sweep point) or
-**serial**. The pay-off is strongly OS-dependent: Linux *forks* worker processes (cheap — parallel
-typically wins clearly), while Windows *spawns* them (expensive start-up — parallel may give
-little or no benefit). The sweep-heavy tutorials expose a `PARALLEL` switch in their setup cell,
-and the core sweep functions accept `parallel=False`. **Run Tutorial 2 (Benchmark) on your
-machine first** and set the switch accordingly — that hour can save several hours in the ODMR,
+Protocol sweeps map their points through one of QuTiP's interchangeable map backends:
+`serial_map` (plain loop), `parallel_map` (multiprocessing), `loky_pmap` (loky worker pool —
+the default and the dissertation's choice) or `mpi_pmap` (MPI, needs the optional `mpi4py`).
+Which backend is fastest is strongly platform-dependent (Linux *forks* worker processes
+cheaply; Windows *spawns* them expensively; MPI depends on the environment). The sweep-heavy
+tutorials expose a `PMAP` switch in their setup cell and every sweep function accepts
+`pmap="<backend>"`. **Run Tutorial 2 (Benchmark), especially its map-backend section, on your
+machine first** and set `PMAP` to the winner — that hour can save several hours in the ODMR,
 Ramsey and spin-echo tutorials.
 
 Each tutorial also carries a small **units-convention appendix** (Doherty model, shipped

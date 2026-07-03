@@ -10,6 +10,7 @@ from tqdm.auto import tqdm
 
 from ..models import A_GS, B, D_ES, D_GS, MU_E
 from ._defaults import default_pump_rate, odmr_field, odmr_pump_factor, odmr_pump_rate, odmr_rabi
+from .maps import DEFAULT_MAP, resolve_map
 
 MAX_SWEEP_POINTS = 300  # hard cap on the dense sweep size
 
@@ -130,15 +131,19 @@ def _single_frequency_cw_odmr(w, model, duration, init_state, b, om_r, w_p):
 
 def cw_odmr(
     duration, mw_frequencies, model, init_state, exp_ops,
-    b=B, om_r=odmr_rabi, w_p=odmr_pump_rate,
+    b=B, om_r=odmr_rabi, w_p=odmr_pump_rate, pmap: str = DEFAULT_MAP,
 ):
-    """CW-ODMR, parallel over the frequency sweep (``qt.loky_pmap``)."""
+    """CW-ODMR over the frequency sweep.
+
+    ``pmap`` names the QuTiP map backend (``serial_map``/``parallel_map``/``loky_pmap``/
+    ``mpi_pmap``) — pick with the Tutorial 2 benchmark, section 2.
+    """
     run_single = partial(
         _single_frequency_cw_odmr, model=model, duration=duration,
         init_state=init_state, b=b, om_r=om_r, w_p=w_p,
     )
-    results = list(qt.loky_pmap(run_single, mw_frequencies, progress_bar="tqdm",
-                                map_kw={"fail_fast": True}))  # type: ignore
+    results = list(resolve_map(pmap)(run_single, mw_frequencies, progress_bar="tqdm",
+                                     map_kw={"fail_fast": True}))  # type: ignore
     populations = np.array([[qt.expect(op, res.states) for op in exp_ops] for res in results])
     pl_signal = np.array([np.sum(pops[3] + pops[4] + pops[5]) for pops in populations])
     times = results[0].times  # type: ignore
@@ -228,15 +233,15 @@ def _single_frequency_pulsed_odmr(w, t_prepare, t_wait, t_readout, model, init_s
 
 def pulsed_odmr(
     t_prepare, t_wait, t_readout, mw_frequencies, model, init_state, exp_ops,
-    b=B, om_r=odmr_rabi, w_p=odmr_pump_rate,
+    b=B, om_r=odmr_rabi, w_p=odmr_pump_rate, pmap: str = DEFAULT_MAP,
 ):
-    """Pulsed ODMR, parallel over the frequency sweep."""
+    """Pulsed ODMR over the frequency sweep (``pmap`` as in :func:`cw_odmr`)."""
     run_single = partial(
         _single_frequency_pulsed_odmr, t_prepare=t_prepare, t_wait=t_wait, t_readout=t_readout,
         model=model, init_state=init_state, exp_ops=exp_ops, b=b, om_r=om_r, w_p=w_p,
     )
-    outs = qt.loky_pmap(run_single, mw_frequencies, progress_bar="tqdm",
-                        map_kw={"fail_fast": True})  # type: ignore
+    outs = resolve_map(pmap)(run_single, mw_frequencies, progress_bar="tqdm",
+                             map_kw={"fail_fast": True})  # type: ignore
     pl_signal = np.array([item[1] for item in outs])      # type: ignore
     # Pre-allocate + fill an object array (robust to ragged per-sequence times/populations; lengths
     # are uniform for a pure frequency sweep, but this matches the coherence-sweep helpers).

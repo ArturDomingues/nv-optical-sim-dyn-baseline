@@ -37,6 +37,7 @@ from .analysis import (
     fringe_from_detuning,
 )
 from .coherence import ramsey, ramsey_sweep, spin_echo, spin_echo_sweep
+from .maps import DEFAULT_MAP, MAP_BACKENDS, resolve_map
 from .odmr import (
     cw_odmr,
     cw_odmr_serial,
@@ -47,9 +48,12 @@ from .odmr import (
 from .readout import readout_contrast
 
 __all__ = [
+    "DEFAULT_MAP",
+    "MAP_BACKENDS",
     "cw_odmr",
     "cw_odmr_serial",
     "default_drive",
+    "resolve_map",
     "detuning_from_fringe",
     "expected_fringes",
     "field_from_fringe",
