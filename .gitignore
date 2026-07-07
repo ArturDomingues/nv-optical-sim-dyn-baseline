@@ -27,3 +27,15 @@ Tables/
 
 # Local knowledge base for the analysis code and papers — not part of the release
 wiki/
+/.claude
+/.bash_profile
+/.bashrc
+/.idea
+/.mcp.json
+/.profile
+/.ripgreprc
+/.vscode
+/.zprofile
+/.zshrc
+/.gitconfig
+/.gitmodules
