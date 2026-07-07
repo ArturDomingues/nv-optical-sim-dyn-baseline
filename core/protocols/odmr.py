@@ -132,18 +132,21 @@ def _single_frequency_cw_odmr(w, model, duration, init_state, b, om_r, w_p):
 def cw_odmr(
     duration, mw_frequencies, model, init_state, exp_ops,
     b=B, om_r=odmr_rabi, w_p=odmr_pump_rate, pmap: str = DEFAULT_MAP,
+    num_cpus: int | None = None,
 ):
     """CW-ODMR over the frequency sweep.
 
     ``pmap`` names the QuTiP map backend (``serial_map``/``parallel_map``/``loky_pmap``/
-    ``mpi_pmap``) — pick with the Tutorial 2 benchmark, section 2.
+    ``mpi_pmap``) — pick with the Tutorial 2 benchmark, section 2. ``num_cpus`` caps the
+    worker count (``None`` = all cores); lower it if the sweep gets OOM-killed.
     """
     run_single = partial(
         _single_frequency_cw_odmr, model=model, duration=duration,
         init_state=init_state, b=b, om_r=om_r, w_p=w_p,
     )
     results = list(resolve_map(pmap)(run_single, mw_frequencies, progress_bar="tqdm",
-                                     map_kw={"fail_fast": True}))  # type: ignore
+                                     map_kw={"fail_fast": True,
+                                             "num_cpus": num_cpus}))  # type: ignore
     populations = np.array([[qt.expect(op, res.states) for op in exp_ops] for res in results])
     pl_signal = np.array([np.sum(pops[3] + pops[4] + pops[5]) for pops in populations])
     times = results[0].times  # type: ignore
@@ -234,14 +237,16 @@ def _single_frequency_pulsed_odmr(w, t_prepare, t_wait, t_readout, model, init_s
 def pulsed_odmr(
     t_prepare, t_wait, t_readout, mw_frequencies, model, init_state, exp_ops,
     b=B, om_r=odmr_rabi, w_p=odmr_pump_rate, pmap: str = DEFAULT_MAP,
+    num_cpus: int | None = None,
 ):
-    """Pulsed ODMR over the frequency sweep (``pmap`` as in :func:`cw_odmr`)."""
+    """Pulsed ODMR over the frequency sweep (``pmap``/``num_cpus`` as in :func:`cw_odmr`)."""
     run_single = partial(
         _single_frequency_pulsed_odmr, t_prepare=t_prepare, t_wait=t_wait, t_readout=t_readout,
         model=model, init_state=init_state, exp_ops=exp_ops, b=b, om_r=om_r, w_p=w_p,
     )
     outs = resolve_map(pmap)(run_single, mw_frequencies, progress_bar="tqdm",
-                             map_kw={"fail_fast": True})  # type: ignore
+                             map_kw={"fail_fast": True,
+                                     "num_cpus": num_cpus})  # type: ignore
     pl_signal = np.array([item[1] for item in outs])      # type: ignore
     # Pre-allocate + fill an object array (robust to ragged per-sequence times/populations; lengths
     # are uniform for a pure frequency sweep, but this matches the coherence-sweep helpers).

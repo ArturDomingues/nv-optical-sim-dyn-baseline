@@ -33,6 +33,7 @@ dependencies = [
 
 [project.optional-dependencies]
 optimize = ["torch"]  # SNR torch_finite_diff optimizer (method="torch"); coordinate ascent needs no torch
+benchmark = ["mpi4py"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["core"]

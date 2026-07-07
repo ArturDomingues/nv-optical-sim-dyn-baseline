@@ -113,16 +113,17 @@ def ramsey(
 def ramsey_sweep(t_prepare: float, t_wait: float, free_times: np.ndarray, t_readout: float,
                  model: Callable, init_state: qt.Qobj, exp_ops: list,
                  b: np.ndarray, om_r: float, w_p: float, om: float,
-                 pmap: str = DEFAULT_MAP):
+                 pmap: str = DEFAULT_MAP, num_cpus: int | None = None):
     """Ramsey over the interrogation-time sweep ``free_times``.
 
     ``pmap`` names the QuTiP map backend used for the sweep — one of ``serial_map``,
     ``parallel_map``, ``loky_pmap`` (default; the dissertation's choice) or ``mpi_pmap``.
     The fastest backend is platform-dependent: run the Tutorial 2 benchmark (section 2) on
-    the target machine and choose accordingly. Same parameters and per-point return values
-    as :func:`ramsey`; the sweep returns stacked arrays ``(free_times, pl_signal, times,
-    populations, results)`` where the last three are object arrays (per-point time grids
-    are ragged across the dynamics t_bins switch).
+    the target machine and choose accordingly. ``num_cpus`` caps the worker count
+    (``None`` = all cores); lower it if the sweep gets OOM-killed. Same parameters and
+    per-point return values as :func:`ramsey`; the sweep returns stacked arrays
+    ``(free_times, pl_signal, times, populations, results)`` where the last three are
+    object arrays (per-point time grids are ragged across the dynamics t_bins switch).
     """
     if len(free_times) == 0:
         raise ValueError("free_times must not be empty")
@@ -131,7 +132,8 @@ def ramsey_sweep(t_prepare: float, t_wait: float, free_times: np.ndarray, t_read
         model=model, init_state=init_state, exp_ops=exp_ops, b=b, om_r=om_r, w_p=w_p, om=om,
     )
     outs = resolve_map(pmap)(run_single, free_times, progress_bar="tqdm",
-                             map_kw={"fail_fast": True})  # type: ignore
+                             map_kw={"fail_fast": True,
+                                     "num_cpus": num_cpus})  # type: ignore
     free_times_out = np.array([item[0] for item in outs])  # type: ignore
     pl_signal = np.array([item[1] for item in outs])       # type: ignore
     # Pre-allocate + fill: per-sequence times (1-D) and populations (2-D (8, T)) are ragged when
@@ -204,10 +206,10 @@ def spin_echo(
 def spin_echo_sweep(t_prepare: float, t_wait: float, echo_times: np.ndarray, t_readout: float,
                     model: Callable, init_state: qt.Qobj, exp_ops: list,
                     b: np.ndarray, om_r: float, w_p: float, om: float,
-                    pmap: str = DEFAULT_MAP):
+                    pmap: str = DEFAULT_MAP, num_cpus: int | None = None):
     """Spin echo over the echo-time sweep ``echo_times``.
 
-    Same conventions as :func:`ramsey_sweep`, including the ``pmap`` backend choice.
+    Same conventions as :func:`ramsey_sweep`, including the ``pmap``/``num_cpus`` choices.
     """
     if len(echo_times) == 0:
         raise ValueError("echo_times must not be empty")
@@ -216,7 +218,8 @@ def spin_echo_sweep(t_prepare: float, t_wait: float, echo_times: np.ndarray, t_r
         model=model, init_state=init_state, exp_ops=exp_ops, b=b, om_r=om_r, w_p=w_p, om=om,
     )
     outs = resolve_map(pmap)(run_single, echo_times, progress_bar="tqdm",
-                             map_kw={"fail_fast": True})  # type: ignore
+                             map_kw={"fail_fast": True,
+                                     "num_cpus": num_cpus})  # type: ignore
     echo_out = np.array([item[0] for item in outs])     # type: ignore
     pl_signal = np.array([item[1] for item in outs])    # type: ignore
     # Pre-allocate + fill: per-sequence times (1-D) and populations (2-D (8, T)) are ragged when

@@ -258,7 +258,7 @@ def compute_pl_preparations(model_label: str = "no-HF", field: float = 100.0,
 def compute_odmr(model_labels: list[str], field: float = P.odmr_field, n_points: int = 10,
                  duration: float = 10.0, pulsed: bool = False, rabi: float | None = None,
                  es_windows: bool = False, return_readout_trace: bool = False,
-                 pmap: str = P.DEFAULT_MAP) -> dict:
+                 pmap: str = P.DEFAULT_MAP, num_cpus: int | None = None) -> dict:
     """CW (or pulsed) ODMR PL vs frequency for the given models. ``rabi`` overrides the Rabi
     frequency (e.g. pi/T2, 2pi/T2 variants); defaults to the ODMR Rabi. ``es_windows=True`` adds
     dense ±30 MHz sampling around the excited-state resonances (the ES dips at 506/1025 G in CW).
@@ -266,7 +266,9 @@ def compute_odmr(model_labels: list[str], field: float = P.odmr_field, n_points:
     and its time axis (``readout_traces``/``readout_times``/``t_readout``) so the spectrum can be
     re-integrated over an SNR-optimal window via :func:`integrate_readout`.
     ``pmap`` names the QuTiP map backend for the frequency sweep (``serial_map``/
-    ``parallel_map``/``loky_pmap``/``mpi_pmap``) — pick with the Tutorial 2 benchmark."""
+    ``parallel_map``/``loky_pmap``/``mpi_pmap``) — pick with the Tutorial 2 benchmark.
+    ``num_cpus`` caps the map workers (``None`` = all cores); lower it if the kernel
+    gets OOM-killed."""
     om_r = P.odmr_rabi if rabi is None else rabi
     mw_frequencies = P.odmr_frequency_sweep(field, n_points=n_points, pulsed=pulsed,
                                             es_windows=es_windows)
@@ -282,11 +284,11 @@ def compute_odmr(model_labels: list[str], field: float = P.odmr_field, n_points:
         if pulsed:
             _, pl_signal, times, populations, _ = P.pulsed_odmr(
                 10.0, 1.0, 6.0, mw_frequencies, model, state, exp_ops, b=field_vec,
-                om_r=om_r, pmap=pmap)
+                om_r=om_r, pmap=pmap, num_cpus=num_cpus)
         else:
             _, pl_signal, times, populations, _ = P.cw_odmr(
                 duration, mw_frequencies, model, state, exp_ops, b=field_vec,
-                om_r=om_r, pmap=pmap)
+                om_r=om_r, pmap=pmap, num_cpus=num_cpus)
         spectra[label] = np.real(np.asarray(pl_signal))
         if return_readout_trace:
             traces[label], trace_times[label] = _readout_traces(populations, times, pulsed,
@@ -345,7 +347,8 @@ def integrate_readout(trace: np.ndarray, times: np.ndarray,
 def compute_odmr_contrast(model_labels: list[str], field: float = P.odmr_field,
                           n_points: int = 10, duration: float = 10.0,
                           pulsed: bool = False, rabi: float | None = None,
-                          es_windows: bool = False, pmap: str = P.DEFAULT_MAP) -> dict:
+                          es_windows: bool = False, pmap: str = P.DEFAULT_MAP,
+                          num_cpus: int | None = None) -> dict:
     """ODMR spectra plus the bright/dark readout references ``s0``/``s1`` per model, so the
     spectra can be contrast-normalized as ``max_reg((flur - s1)/(s0 - s1))`` (masters
     plots.ipynb:5177-5318). Returns the same payload as :func:`compute_odmr` with extra
@@ -364,10 +367,12 @@ def compute_odmr_contrast(model_labels: list[str], field: float = P.odmr_field,
                                           P.odmr_pump_rate, P.odmr_pump_rate, om_r)
         if pulsed:
             _, pl_signal, *_ = P.pulsed_odmr(10.0, 1.0, 6.0, mw_frequencies, model, state,
-                                             exp_ops, b=field_vec, om_r=om_r, pmap=pmap)
+                                             exp_ops, b=field_vec, om_r=om_r, pmap=pmap,
+                                             num_cpus=num_cpus)
         else:
             _, pl_signal, *_ = P.cw_odmr(duration, mw_frequencies, model, state, exp_ops,
-                                         b=field_vec, om_r=om_r, pmap=pmap)
+                                         b=field_vec, om_r=om_r, pmap=pmap,
+                                         num_cpus=num_cpus)
         spectra[label] = np.real(np.asarray(pl_signal))
         s0s[label], s1s[label] = float(np.real(s0)), float(np.real(s1))
     return {"mw_frequencies": mw_frequencies, "field": field, "rabi": om_r,
@@ -377,7 +382,7 @@ def compute_odmr_contrast(model_labels: list[str], field: float = P.odmr_field,
 def compute_ramsey(model_labels: list[str], free_times: np.ndarray, field: float = 0.0,
                    t_prepare: float = 10.0, t_wait: float = 1.0, t_readout: float = 6.0,
                    rabi: float | None = None, retrack_drive: bool = True,
-                   pmap: str = P.DEFAULT_MAP) -> dict:
+                   pmap: str = P.DEFAULT_MAP, num_cpus: int | None = None) -> dict:
     """Ramsey contrast-normalized signal vs interrogation time, for the given models.
     ``rabi`` overrides the Rabi frequency (pi/T2, 2pi/T2, 10pi/T2 variants).
 
@@ -401,19 +406,39 @@ def compute_ramsey(model_labels: list[str], free_times: np.ndarray, field: float
                                           P.default_pump_rate, P.ramsey_pump_rate, rabi)
         _, pl_signal, *_ = P.ramsey_sweep(t_prepare, t_wait, free_times, t_readout, model,
                                           state, exp_ops, field_vec, rabi,
-                                          P.default_pump_rate, drive, pmap=pmap)
+                                          P.default_pump_rate, drive, pmap=pmap,
+                                          num_cpus=num_cpus)
         signals[label] = {"signal": np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1)),
                           "has_hyperfine": has_hf}
     return {"free_times": np.asarray(free_times), "field": field, "rabi": rabi,
             "retrack_drive": retrack_drive, "drive": float(drive), "signals": signals}
 
 
+def _single_pl_field(b, *, model, theta, rabi, pump, laser_time, free_time,
+                     state0, pl_operator):
+    """Steady-state PL at one field value: Laser -> Free -> Laser, then ``expect(pl_op)``.
+    Module-level so the pmap backends can pickle it."""
+    field_vec = B0(b, 0.0, theta)
+    drive = P.D_GS - P.MU_E * field_vec[2]
+    state = state0
+    for dt, mode in [(laser_time, "Laser"), (free_time, "Free"), (laser_time, "Laser")]:
+        _, r = model(dt, state, b=field_vec, om_r=rabi, om=drive, w_p=pump,
+                     ti=0.0, mode=mode, progress_bar="OFF")
+        state = r.states[-1]
+    return float(np.real(qt.expect(pl_operator, state)))
+
+
 def compute_pl_vs_b(model_labels: list[str], fields: np.ndarray | None = None,
                     angles_deg: list[float] | None = None,
                     laser_time: float = 10.0, free_time: float = 1.0,
-                    pump: float = 2.0) -> dict:
+                    pump: float = 2.0, pmap: str = P.DEFAULT_MAP,
+                    num_cpus: int | None = None) -> dict:
     """Steady-state PL (excited populations) vs magnetic field, for several orientation
-    angles. FULL masters defaults: B = 0..1300 G step 5, angles {0,0.5,1,4,8,10} deg."""
+    angles. FULL masters defaults: B = 0..1300 G step 5, angles {0,0.5,1,4,8,10} deg.
+    ``pmap`` names the QuTiP map backend for the field sweep (``serial_map``/
+    ``parallel_map``/``loky_pmap``/``mpi_pmap``) — pick with the Tutorial 2 benchmark.
+    ``num_cpus`` caps the map workers (``None`` = all cores); lower it if the kernel
+    gets OOM-killed."""
     if fields is None:
         fields = np.arange(0.0, 1301.0, 5.0)
     if angles_deg is None:
@@ -426,18 +451,15 @@ def compute_pl_vs_b(model_labels: list[str], fields: np.ndarray | None = None,
         exp_ops = measurement_operators(has_hf)
         pl_operator = exp_ops[3] + exp_ops[4] + exp_ops[5]
         per_angle = {}
-        for adeg in tqdm(angles_deg, desc=f"PL vs B [{label}] angles"):
-            angle = np.deg2rad(adeg)
-            pl = []
-            for b in tqdm(fields, desc=f"  {adeg}deg fields", leave=False):
-                field_vec = B0(b, 0.0, angle)
-                drive = P.D_GS - P.MU_E * field_vec[2]
-                state = state0
-                for dt, mode in [(laser_time, "Laser"), (free_time, "Free"), (laser_time, "Laser")]:
-                    _, r = model(dt, state, b=field_vec, om_r=rabi, om=drive, w_p=pump,
-                                 ti=0.0, mode=mode, progress_bar="OFF")
-                    state = r.states[-1]
-                pl.append(float(np.real(qt.expect(pl_operator, state))))
+        for adeg in angles_deg:
+            print(f"PL vs B [{label}] {adeg}deg:")
+            run_single = partial(_single_pl_field, model=model, theta=np.deg2rad(adeg),
+                                 rabi=rabi, pump=pump, laser_time=laser_time,
+                                 free_time=free_time, state0=state0,
+                                 pl_operator=pl_operator)
+            pl = list(P.resolve_map(pmap)(run_single, fields, progress_bar="tqdm",
+                                          map_kw={"fail_fast": True,
+                                                  "num_cpus": num_cpus}))
             per_angle[f"{adeg}deg"] = np.asarray(pl)
         curves[label] = per_angle
     return {"fields": np.asarray(fields), "angles_deg": np.asarray(angles_deg), "curves": curves}
@@ -515,11 +537,12 @@ def _benchmark_single(payload: tuple[str, float]) -> int:
 
 
 def compute_benchmark(model_labels: list[str] | None = None, runs: int = 8, repeats: int = 5,
-                      field: float = 100.0) -> dict:
+                      field: float = 100.0, num_cpus: int | None = None) -> dict:
     """Time ``runs`` sequences per model, serial vs parallel (loky), over ``repeats`` trials.
 
     The serial-vs-parallel ratio depends strongly on the OS (process spawn vs fork), so the platform
-    the timings were produced on is recorded in the returned ``platform``/``platform_system`` keys."""
+    the timings were produced on is recorded in the returned ``platform``/``platform_system`` keys.
+    ``num_cpus`` caps the map workers (``None`` = all cores)."""
     import platform as _platform
     if model_labels is None:
         model_labels = ["no-HF", "Doherty", "Duarte"]
@@ -533,7 +556,8 @@ def compute_benchmark(model_labels: list[str] | None = None, runs: int = 8, repe
                 _benchmark_single(p)
             seq_times.append(time.perf_counter() - t0)
             t0 = time.perf_counter()
-            qt.loky_pmap(_benchmark_single, payloads, map_kw={"fail_fast": True})  # type: ignore
+            qt.loky_pmap(_benchmark_single, payloads,
+                         map_kw={"fail_fast": True, "num_cpus": num_cpus})  # type: ignore
             par_times.append(time.perf_counter() - t0)
         results[label] = {
             "seq_mean": float(np.mean(seq_times)), "seq_std": float(np.std(seq_times)),
@@ -546,7 +570,7 @@ def compute_benchmark(model_labels: list[str] | None = None, runs: int = 8, repe
 def compute_spin_echo(model_labels: list[str], echo_times: np.ndarray | None = None,
                       field: float = 0.0, t_prepare: float = 10.0, t_wait: float = 1.0,
                       t_readout: float = 6.0, rabi: float | None = None,
-                      pmap: str = P.DEFAULT_MAP) -> dict:
+                      pmap: str = P.DEFAULT_MAP, num_cpus: int | None = None) -> dict:
     """Hahn echo: contrast-normalized signal vs total echo time, per model. ``rabi`` overrides the
     Rabi frequency (pi/T2, 2pi/T2, 10pi/T2 variants), matching the Ramsey multi-Rabi sweeps."""
     if echo_times is None:
@@ -564,7 +588,8 @@ def compute_spin_echo(model_labels: list[str], echo_times: np.ndarray | None = N
                                           P.default_pump_rate, P.ramsey_pump_rate, rabi)
         _, pl_signal, *_ = P.spin_echo_sweep(t_prepare, t_wait, echo_times, t_readout, model,
                                              state, exp_ops, field_vec, rabi,
-                                             P.default_pump_rate, drive, pmap=pmap)
+                                             P.default_pump_rate, drive, pmap=pmap,
+                                             num_cpus=num_cpus)
         signals[label] = np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1))
     return {"echo_times": np.asarray(echo_times), "field": field, "rabi": rabi,
             "drive": float(drive), "signals": signals}
@@ -652,7 +677,8 @@ def _odmr_2pi_pulsed_point(w, *, model, state, b, rabi, pl_op):
 
 def compute_odmr_2pi_comparison(field: float = 100.0, n_points: int | None = None,
                                 rabi: float | None = None, k_index: int = K_IND,
-                                pmap: str = P.DEFAULT_MAP) -> dict:
+                                pmap: str = P.DEFAULT_MAP,
+                                num_cpus: int | None = None) -> dict:
     """Full CW + pulsed ODMR sweep: current units convention vs a 2pi-fixed Doherty model.
 
     Sweeps the same MW frequency grid as the section-1 spectra
@@ -687,7 +713,7 @@ def compute_odmr_2pi_comparison(field: float = 100.0, n_points: int | None = Non
         for proto, point in points.items():
             fn = partial(point, model=model, state=state, b=b, rabi=rabi, pl_op=pl_op)
             vals = mapper(fn, freqs, progress_bar="tqdm",
-                          map_kw={"fail_fast": True})  # type: ignore
+                          map_kw={"fail_fast": True, "num_cpus": num_cpus})  # type: ignore
             curves[f"{proto}_{tag}"] = np.asarray(vals, dtype=float)
     return {"mw_frequencies": np.asarray(freqs), "field": float(field),
             "rabi": float(rabi), "curves": curves}
@@ -780,13 +806,17 @@ def compute_pl_2pi_comparison(field: float = 100.0, laser_time: float = 10.0) ->
 
 def compute_pl_vs_b_2pi_comparison(fields: np.ndarray | None = None,
                                    theta: float = 0.0, laser_time: float = 10.0,
-                                   free_time: float = 1.0, pump: float = 2.0) -> dict:
+                                   free_time: float = 1.0, pump: float = 2.0,
+                                   pmap: str = P.DEFAULT_MAP,
+                                   num_cpus: int | None = None) -> dict:
     """Steady-state PL vs magnetic field, Doherty: current convention vs 2pi.
 
     Same Laser -> Free -> Laser loop as :func:`compute_pl_vs_b`, run per convention. The
     GSLAC/ESLAC PL features come from coherent level mixing competing with the (unchanged)
     optical rates, so their shape is convention-sensitive. Returns ``{fields, pl{current,
-    2pi}}``. Heavy: ``2*len(fields)`` sequences of 3 solves each.
+    2pi}}``. Heavy: ``2*len(fields)`` sequences of 3 solves each. ``pmap`` names the QuTiP
+    map backend for the field sweep (``serial_map``/``parallel_map``/``loky_pmap``/
+    ``mpi_pmap``) — pick with the Tutorial 2 benchmark.
     """
     if fields is None:
         fields = np.arange(0.0, 1301.0, 20.0)
@@ -795,16 +825,13 @@ def compute_pl_vs_b_2pi_comparison(fields: np.ndarray | None = None,
     pl_op = exp_ops[3] + exp_ops[4] + exp_ops[5]
     pl = {}
     for tag, model in _2PI_CONVENTIONS:
-        vals = []
-        for b in tqdm(fields, desc=f"PL vs B [{tag}]"):
-            field_vec = B0(b, 0.0, theta)
-            drive = P.D_GS - P.MU_E * field_vec[2]
-            state = initial_state(True)
-            for dt, mode in [(laser_time, "Laser"), (free_time, "Free"), (laser_time, "Laser")]:
-                _, r = model(dt, state, b=field_vec, om_r=rabi, om=drive, w_p=pump,
-                             ti=0.0, mode=mode, progress_bar="OFF")
-                state = r.states[-1]
-            vals.append(float(np.real(qt.expect(pl_op, state))))
+        print(f"PL vs B [{tag}]:")
+        run_single = partial(_single_pl_field, model=model, theta=theta, rabi=rabi,
+                             pump=pump, laser_time=laser_time, free_time=free_time,
+                             state0=initial_state(True), pl_operator=pl_op)
+        vals = list(P.resolve_map(pmap)(run_single, fields, progress_bar="tqdm",
+                                        map_kw={"fail_fast": True,
+                                                "num_cpus": num_cpus}))
         pl[tag] = np.asarray(vals)
     return {"fields": np.asarray(fields), "pl": pl, "theta": float(theta)}
 
@@ -849,7 +876,8 @@ def _benchmark_single_2pi(payload: tuple[str, float]) -> int:
 
 
 def compute_benchmark_2pi_comparison(runs: int = 8, repeats: int = 5,
-                                     field: float = 100.0) -> dict:
+                                     field: float = 100.0,
+                                     num_cpus: int | None = None) -> dict:
     """Benchmark timings, Doherty: current convention vs 2pi, serial and parallel (loky).
 
     The 2pi-scaled Hamiltonian oscillates ~6x faster (2870 -> ~18050 rad/us), forcing finer
@@ -868,7 +896,8 @@ def compute_benchmark_2pi_comparison(runs: int = 8, repeats: int = 5,
                 single(pld)
             seq_times.append(time.perf_counter() - t0)
             t0 = time.perf_counter()
-            qt.loky_pmap(single, payloads, map_kw={"fail_fast": True})  # type: ignore
+            qt.loky_pmap(single, payloads,
+                         map_kw={"fail_fast": True, "num_cpus": num_cpus})  # type: ignore
             par_times.append(time.perf_counter() - t0)
         results[label] = {
             "seq_mean": float(np.mean(seq_times)), "seq_std": float(np.std(seq_times)),
@@ -879,7 +908,8 @@ def compute_benchmark_2pi_comparison(runs: int = 8, repeats: int = 5,
 
 
 def compute_benchmark_maps(runs: int = 8, repeats: int = 5, field: float = 100.0,
-                           model_label: str = "no-HF") -> dict:
+                           model_label: str = "no-HF",
+                           num_cpus: int | None = None) -> dict:
     """Time the same batch of sequences through each QuTiP map backend.
 
     Compares ``serial_map`` (plain loop), ``parallel_map`` (multiprocessing),
@@ -905,7 +935,8 @@ def compute_benchmark_maps(runs: int = 8, repeats: int = 5, field: float = 100.0
         try:
             for _ in tqdm(range(repeats), desc=f"  {name} repeats", leave=False):
                 t0 = time.perf_counter()
-                mapper(_benchmark_single, payloads, map_kw={"fail_fast": True})
+                mapper(_benchmark_single, payloads,
+                       map_kw={"fail_fast": True, "num_cpus": num_cpus})
                 times.append(time.perf_counter() - t0)
         except Exception as exc:  # e.g. mpi_pmap without mpi4py — report, keep going
             results[name] = {"error": f"{type(exc).__name__}: {exc}"}
@@ -918,7 +949,8 @@ def compute_benchmark_maps(runs: int = 8, repeats: int = 5, field: float = 100.0
 
 def compute_ramsey_2pi_comparison(free_times: np.ndarray | None = None, field: float = 0.0,
                                   t_prepare: float = 10.0, t_wait: float = 1.0,
-                                  t_readout: float = 6.0, pmap: str = P.DEFAULT_MAP) -> dict:
+                                  t_readout: float = 6.0, pmap: str = P.DEFAULT_MAP,
+                                  num_cpus: int | None = None) -> dict:
     """Ramsey contrast signal, Doherty: current convention vs 2pi.
 
     Same sequence and retracked drive for both; only the free-precession phase rate differs,
@@ -940,7 +972,8 @@ def compute_ramsey_2pi_comparison(free_times: np.ndarray | None = None, field: f
                                           P.default_pump_rate, P.ramsey_pump_rate, rabi)
         _, pl_signal, *_ = P.ramsey_sweep(t_prepare, t_wait, free_times, t_readout, model,
                                           state, exp_ops, field_vec, rabi,
-                                          P.default_pump_rate, drive, pmap=pmap)
+                                          P.default_pump_rate, drive, pmap=pmap,
+                                          num_cpus=num_cpus)
         signals[tag] = np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1))
     return {"free_times": np.asarray(free_times), "field": float(field),
             "drive": float(drive), "rabi": float(rabi), "signals": signals}
@@ -949,7 +982,8 @@ def compute_ramsey_2pi_comparison(free_times: np.ndarray | None = None, field: f
 def compute_spin_echo_2pi_comparison(echo_times: np.ndarray | None = None, field: float = 0.0,
                                      t_prepare: float = 10.0, t_wait: float = 1.0,
                                      t_readout: float = 6.0,
-                                     pmap: str = P.DEFAULT_MAP) -> dict:
+                                     pmap: str = P.DEFAULT_MAP,
+                                     num_cpus: int | None = None) -> dict:
     """Hahn-echo contrast signal, Doherty: current convention vs 2pi.
 
     The decay time is Lindblad-side (unchanged); any ESEEM modulation frequency scales by
@@ -970,7 +1004,8 @@ def compute_spin_echo_2pi_comparison(echo_times: np.ndarray | None = None, field
                                           P.default_pump_rate, P.ramsey_pump_rate, rabi)
         _, pl_signal, *_ = P.spin_echo_sweep(t_prepare, t_wait, echo_times, t_readout, model,
                                              state, exp_ops, field_vec, rabi,
-                                             P.default_pump_rate, drive, pmap=pmap)
+                                             P.default_pump_rate, drive, pmap=pmap,
+                                             num_cpus=num_cpus)
         signals[tag] = np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1))
     return {"echo_times": np.asarray(echo_times), "field": float(field),
             "drive": float(drive), "rabi": float(rabi), "signals": signals}
@@ -979,7 +1014,8 @@ def compute_spin_echo_2pi_comparison(echo_times: np.ndarray | None = None, field
 def compute_transition_rate_comparison(field: float = 150.0, n_points: int = 15,
                                        k_indices: list[int] | None = None,
                                        model_label: str = "no-HF",
-                                       pmap: str = P.DEFAULT_MAP) -> dict:
+                                       pmap: str = P.DEFAULT_MAP,
+                                       num_cpus: int | None = None) -> dict:
     """CW-ODMR PL spectra for each K_S transition-rate set (sweeps the model's ``k_index``) for a
     single model, so the K_S comparison can be shown per model (no-HF / Doherty / Duarte)."""
     if k_indices is None:
@@ -992,19 +1028,20 @@ def compute_transition_rate_comparison(field: float = 150.0, n_points: int = 15,
     for k in k_indices:
         model = partial(model_fn, k_index=k)
         _, pl_signal, *_ = P.cw_odmr(10.0, sweep, model, state, exp_ops,
-                                     b=B0(field, 0.0, 0.0), pmap=pmap)
+                                     b=B0(field, 0.0, 0.0), pmap=pmap, num_cpus=num_cpus)
         spectra[f"K_S[{k}]"] = np.real(pl_signal)
     return {"mw_frequencies": sweep, "field": field, "spectra": spectra, "model": model_label}
 
 
 def compute_pure_vs_prepared(field: float = 150.0, n_points: int = 15,
-                             pmap: str = P.DEFAULT_MAP) -> dict:
+                             pmap: str = P.DEFAULT_MAP,
+                             num_cpus: int | None = None) -> dict:
     """CW-ODMR for a pure |0> initial state vs the prepared (GS-equilibrium) state."""
     sweep = P.odmr_frequency_sweep(field, n_points=n_points)
     exp_ops = measurement_operators(False)
     spectra = {}
     for name, state in [("pure |0>", N1), ("prepared (GS eq.)", initial_state(False))]:
         _, pl_signal, *_ = P.cw_odmr(10.0, sweep, dynamics_no, state, exp_ops,
-                                     b=B0(field, 0.0, 0.0), pmap=pmap)
+                                     b=B0(field, 0.0, 0.0), pmap=pmap, num_cpus=num_cpus)
         spectra[name] = np.real(pl_signal)
     return {"mw_frequencies": sweep, "field": field, "spectra": spectra, "pulsed": False}
