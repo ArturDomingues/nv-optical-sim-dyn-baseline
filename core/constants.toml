@@ -51,6 +51,13 @@ mw_drive = 0.1                # OMEGA_MG
 #   [2] k57,k67      non-radiative (excited -> ISC)
 #   [3] k71          non-radiative (ISC -> ground)
 #   [4] k72,k73      non-radiative (ISC -> ground)
+# Row sources:
+#   Row 0: Zadeh-Haghighi et al., arXiv:2407.05569 (2024), Table I (8-level model with
+#          both singlets; rates trace to Dumeige et al., PRB 87, 155202 (2013), i.e.
+#          Tetienne et al., NJP 14, 103033 (2012) averages). Deviations kept on purpose:
+#          k47 = 0 here (paper: 7.9, ms=0 ISC neglected) and k57 = 57 (paper: 53 +/- 7).
+#   Rows 1-4: Duarte et al., PRB 103, 195443 (2021), models 1-4 (model 3 is exactly
+#          Tetienne 2012, Table 1, NV D).
 selected_index = 2            # K_IND
 sets = [
   [66.0, 0.0,   57.0, 1.0,  0.7  ],

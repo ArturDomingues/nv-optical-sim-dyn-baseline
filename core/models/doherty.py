@@ -143,12 +143,14 @@ def dynamics_doh_hf(
     """
     Simulate the dynamics of a quantum system under hyperfine interaction using the Hamiltonian and collapse operators.
     including optical transition rates index.
-    Where, when using k_index=2 -> K_S[k_index]=[62.7,12.97,80.0,3.45,1.08], and the full K_S list is:
+    Where, we use k_index=2 -> K_S[k_index]=[62.7,12.97,80.0,3.45,1.08], and the full K_S list is:
         K_S=[[66.0,0.0,57.0,1.0,0.7],
              [77.0,0.0,30.0,3.3,0.0],
              [62.7,12.97,80.0,3.45,1.08],
              [63.2,10.8,60.7,0.8,0.4],
              [67.4,9.9,96.6,4.83,1.055]]
+    Row 0: Zadeh-Haghighi et al., arXiv:2407.05569, Table I; rows 1-4: Duarte et al.
+    (2021) models 1-4 -- see the [rates] section of constants.toml for details.
     Parameters:
     - dt (float): Total simulation time.
     - init_state (qt.Qobj): Initial quantum state of the system.

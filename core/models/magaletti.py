@@ -1,4 +1,5 @@
-"""Model 1 (Magaletti): 7-level NV and its 14-level hyperfine extension.
+"""Model 1 (Magaletti): 7-level NV(from the source below) and 
+its 14-level hyperfine extension(which uses the same hyperfine terms as doherty.py, but the rest of the model follows the source).
 
 Source: S. Magaletti, L. Mayer, J.-F. Roch and T. Debuisschert, "Modelling Rabi oscillations for
 widefield radiofrequency imaging in nitrogen-vacancy centers in diamond", arXiv:2309.06203 (2023).
@@ -101,12 +102,14 @@ def dynamics_mg(
 ):
     """
     Perform dynamics_mg simulation based on the given parameters, including optical transition rates index.
-    Where, when using k_index=2 -> K_S[k_index]=[62.7,12.97,80.0,3.45,1.08], and the full K_S list is:
+    Where, source uses k_index=2 -> K_S[k_index]=[62.7,12.97,80.0,3.45,1.08], and the full K_S list is:
         K_S=[[66.0,0.0,57.0,1.0,0.7],
              [77.0,0.0,30.0,3.3,0.0],
              [62.7,12.97,80.0,3.45,1.08],
              [63.2,10.8,60.7,0.8,0.4],
              [67.4,9.9,96.6,4.83,1.055]]
+    Row 0: Zadeh-Haghighi et al., arXiv:2407.05569, Table I; rows 1-4: Duarte et al.
+    (2021) models 1-4 -- see the [rates] section of constants.toml for details.
     Parameters:
     - dt (float): Time step for the calculations.
     - init_state: Initial state for the simulation.
@@ -301,6 +304,8 @@ def dynamics_mg_hf(
              [62.7,12.97,80.0,3.45,1.08],
              [63.2,10.8,60.7,0.8,0.4],
              [67.4,9.9,96.6,4.83,1.055]]
+    Row 0: Zadeh-Haghighi et al., arXiv:2407.05569, Table I; rows 1-4: Duarte et al.
+    (2021) models 1-4 -- see the [rates] section of constants.toml for details.
     Parameters:
     - dt (float): Total simulation time.
     - init_state (qutip.Qobj): Initial quantum state of the system.
