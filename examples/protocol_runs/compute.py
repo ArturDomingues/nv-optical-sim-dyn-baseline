@@ -284,11 +284,11 @@ def compute_odmr(model_labels: list[str], field: float = P.odmr_field, n_points:
         if pulsed:
             _, pl_signal, times, populations, _ = P.pulsed_odmr(
                 10.0, 1.0, 6.0, mw_frequencies, model, state, exp_ops, b=field_vec,
-                om_r=om_r, pmap=pmap, num_cpus=num_cpus)
+                om_r=om_r, pmap=pmap, num_cpus=num_cpus, keep_results=False)
         else:
             _, pl_signal, times, populations, _ = P.cw_odmr(
                 duration, mw_frequencies, model, state, exp_ops, b=field_vec,
-                om_r=om_r, pmap=pmap, num_cpus=num_cpus)
+                om_r=om_r, pmap=pmap, num_cpus=num_cpus, keep_results=False)
         spectra[label] = np.real(np.asarray(pl_signal))
         if return_readout_trace:
             traces[label], trace_times[label] = _readout_traces(populations, times, pulsed,
@@ -368,11 +368,11 @@ def compute_odmr_contrast(model_labels: list[str], field: float = P.odmr_field,
         if pulsed:
             _, pl_signal, *_ = P.pulsed_odmr(10.0, 1.0, 6.0, mw_frequencies, model, state,
                                              exp_ops, b=field_vec, om_r=om_r, pmap=pmap,
-                                             num_cpus=num_cpus)
+                                             num_cpus=num_cpus, keep_results=False)
         else:
             _, pl_signal, *_ = P.cw_odmr(duration, mw_frequencies, model, state, exp_ops,
                                          b=field_vec, om_r=om_r, pmap=pmap,
-                                         num_cpus=num_cpus)
+                                         num_cpus=num_cpus, keep_results=False)
         spectra[label] = np.real(np.asarray(pl_signal))
         s0s[label], s1s[label] = float(np.real(s0)), float(np.real(s1))
     return {"mw_frequencies": mw_frequencies, "field": field, "rabi": om_r,
@@ -407,7 +407,7 @@ def compute_ramsey(model_labels: list[str], free_times: np.ndarray, field: float
         _, pl_signal, *_ = P.ramsey_sweep(t_prepare, t_wait, free_times, t_readout, model,
                                           state, exp_ops, field_vec, rabi,
                                           P.default_pump_rate, drive, pmap=pmap,
-                                          num_cpus=num_cpus)
+                                          num_cpus=num_cpus, keep_results=False)
         signals[label] = {"signal": np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1)),
                           "has_hyperfine": has_hf}
     return {"free_times": np.asarray(free_times), "field": field, "rabi": rabi,
@@ -522,17 +522,33 @@ def compute_snr(readtimes: np.ndarray | None = None, readout_pumps: np.ndarray |
     }
 
 
+def _sample_std(xs: list[float]) -> float:
+    """Sample standard deviation (ddof=1), matching the dissertation's ``statistics.stdev``;
+    0.0 for a single sample (where ``statistics.stdev`` would raise)."""
+    return float(np.std(xs, ddof=1)) if len(xs) > 1 else 0.0
+
+
 def _benchmark_single(payload: tuple[str, float]) -> int:
-    """One laser->free->MW sequence for a model (top-level so it is picklable by loky)."""
+    """One laser->free->MW->laser-MW sequence for a model (top-level so it is picklable by loky).
+
+    As in the dissertation's ``perform()``: segment times chain (each segment's ``ti`` is the
+    previous segment's ``tf``) and every segment's full mesolve Result (states stored) is
+    appended to an array during the timed run, so the timing includes that memory cost. The
+    final laser-MW segment is an addition beyond the dissertation benchmark, which ran only
+    the first three segments."""
     label, field = payload
     model, has_hf = MODELS[label]
     state = initial_state(has_hf)
     field_vec = B0(field, 0.0, 0.0)
     drive = P.D_GS - P.MU_E * field
-    for dt, mode in [(10.0, "Laser"), (1.0, "Free"), (5.0, "MW")]:
-        _, r = model(dt, state, b=field_vec, om_r=P.default_rabi, om=drive,
-                     w_p=P.default_pump_rate, ti=0.0, mode=mode, progress_bar="OFF")
+    results = np.array([])
+    ti = 0.0
+    for dt, mode in [(10.0, "Laser"), (1.0, "Free"), (5.0, "MW"), (5.0, "Laser-MW")]:
+        tf, r = model(dt, state, b=field_vec, om_r=P.default_rabi, om=drive,
+                      w_p=P.default_pump_rate, ti=ti, mode=mode, progress_bar="OFF")
+        results = np.append(results, r)
         state = r.states[-1]
+        ti = tf
     return 0
 
 
@@ -560,8 +576,8 @@ def compute_benchmark(model_labels: list[str] | None = None, runs: int = 8, repe
                          map_kw={"fail_fast": True, "num_cpus": num_cpus})  # type: ignore
             par_times.append(time.perf_counter() - t0)
         results[label] = {
-            "seq_mean": float(np.mean(seq_times)), "seq_std": float(np.std(seq_times)),
-            "par_mean": float(np.mean(par_times)), "par_std": float(np.std(par_times)),
+            "seq_mean": float(np.mean(seq_times)), "seq_std": _sample_std(seq_times),
+            "par_mean": float(np.mean(par_times)), "par_std": _sample_std(par_times),
         }
     return {"labels": model_labels, "results": results, "runs": runs, "repeats": repeats,
             "platform_system": _platform.system(), "platform": _platform.platform()}
@@ -589,7 +605,7 @@ def compute_spin_echo(model_labels: list[str], echo_times: np.ndarray | None = N
         _, pl_signal, *_ = P.spin_echo_sweep(t_prepare, t_wait, echo_times, t_readout, model,
                                              state, exp_ops, field_vec, rabi,
                                              P.default_pump_rate, drive, pmap=pmap,
-                                             num_cpus=num_cpus)
+                                             num_cpus=num_cpus, keep_results=False)
         signals[label] = np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1))
     return {"echo_times": np.asarray(echo_times), "field": field, "rabi": rabi,
             "drive": float(drive), "signals": signals}
@@ -863,15 +879,21 @@ def compute_energy_levels_2pi_comparison(fields: np.ndarray | None = None) -> di
 
 
 def _benchmark_single_2pi(payload: tuple[str, float]) -> int:
-    """One laser->free->MW sequence with the 2pi-scaled Doherty model (top-level for loky)."""
+    """One laser->free->MW->laser-MW sequence with the 2pi-scaled Doherty model (top-level for
+    loky). Same dissertation-style time chaining and Result accumulation as
+    :func:`_benchmark_single`."""
     _, field = payload
     state = initial_state(True)
     field_vec = B0(field, 0.0, 0.0)
     drive = P.D_GS - P.MU_E * field
-    for dt, mode in [(10.0, "Laser"), (1.0, "Free"), (5.0, "MW")]:
-        _, r = dynamics_doh_2pi(dt, state, b=field_vec, om_r=P.default_rabi, om=drive,
-                                w_p=P.default_pump_rate, ti=0.0, mode=mode, progress_bar="OFF")
+    results = np.array([])
+    ti = 0.0
+    for dt, mode in [(10.0, "Laser"), (1.0, "Free"), (5.0, "MW"), (5.0, "Laser-MW")]:
+        tf, r = dynamics_doh_2pi(dt, state, b=field_vec, om_r=P.default_rabi, om=drive,
+                                 w_p=P.default_pump_rate, ti=ti, mode=mode, progress_bar="OFF")
+        results = np.append(results, r)
         state = r.states[-1]
+        ti = tf
     return 0
 
 
@@ -900,8 +922,8 @@ def compute_benchmark_2pi_comparison(runs: int = 8, repeats: int = 5,
                          map_kw={"fail_fast": True, "num_cpus": num_cpus})  # type: ignore
             par_times.append(time.perf_counter() - t0)
         results[label] = {
-            "seq_mean": float(np.mean(seq_times)), "seq_std": float(np.std(seq_times)),
-            "par_mean": float(np.mean(par_times)), "par_std": float(np.std(par_times)),
+            "seq_mean": float(np.mean(seq_times)), "seq_std": _sample_std(seq_times),
+            "par_mean": float(np.mean(par_times)), "par_std": _sample_std(par_times),
         }
     return {"labels": list(singles), "results": results, "runs": runs, "repeats": repeats,
             "platform_system": _platform.system(), "platform": _platform.platform()}
@@ -909,7 +931,8 @@ def compute_benchmark_2pi_comparison(runs: int = 8, repeats: int = 5,
 
 def compute_benchmark_maps(runs: int = 8, repeats: int = 5, field: float = 100.0,
                            model_label: str = "no-HF",
-                           num_cpus: int | None = None) -> dict:
+                           num_cpus: int | None = None,
+                           skip: dict[str, str] | None = None) -> dict:
     """Time the same batch of sequences through each QuTiP map backend.
 
     Compares ``serial_map`` (plain loop), ``parallel_map`` (multiprocessing),
@@ -917,7 +940,13 @@ def compute_benchmark_maps(runs: int = 8, repeats: int = 5, field: float = 100.0
     (MPI; needs the optional ``mpi4py`` and is reported as unavailable otherwise). Which
     backend wins is platform-dependent (fork vs spawn, MPI setup), so run this on the target
     machine and choose the sweep mode accordingly. The section-1 benchmark (serial loop vs
-    ``loky_pmap``) is the dissertation's and stays unchanged; this is a complementary extra.
+    ``loky_pmap``) follows the dissertation's methodology (plus the added laser-MW segment);
+    this is a complementary extra.
+
+    ``skip`` maps backend names to a reason string: those backends are not run and show up
+    as unavailable with that reason. Needed for backends that can hang rather than raise —
+    e.g. ``mpi_pmap`` after ``loky_pmap`` in the same process (QuTiP warns against mixing
+    them), or when OpenMPI's slot limit blocks the worker spawn.
 
     Returns ``{maps, results{name: {mean, std} | {error}}, runs, repeats, model,
     platform_system, platform}``.
@@ -925,8 +954,12 @@ def compute_benchmark_maps(runs: int = 8, repeats: int = 5, field: float = 100.0
     import platform as _platform
     payloads = [(model_label, field)] * runs
     mappers = ["serial_map", "parallel_map", "loky_pmap", "mpi_pmap"]
+    skip = skip or {}
     results: dict[str, dict] = {}
     for name in tqdm(mappers, desc="benchmark maps"):
+        if name in skip:
+            results[name] = {"error": skip[name]}
+            continue
         mapper = getattr(qt, name, None)
         if mapper is None:
             results[name] = {"error": "not available in this qutip build"}
@@ -941,7 +974,7 @@ def compute_benchmark_maps(runs: int = 8, repeats: int = 5, field: float = 100.0
         except Exception as exc:  # e.g. mpi_pmap without mpi4py — report, keep going
             results[name] = {"error": f"{type(exc).__name__}: {exc}"}
             continue
-        results[name] = {"mean": float(np.mean(times)), "std": float(np.std(times))}
+        results[name] = {"mean": float(np.mean(times)), "std": _sample_std(times)}
     return {"maps": mappers, "results": results, "runs": runs, "repeats": repeats,
             "model": model_label, "platform_system": _platform.system(),
             "platform": _platform.platform()}
@@ -973,7 +1006,7 @@ def compute_ramsey_2pi_comparison(free_times: np.ndarray | None = None, field: f
         _, pl_signal, *_ = P.ramsey_sweep(t_prepare, t_wait, free_times, t_readout, model,
                                           state, exp_ops, field_vec, rabi,
                                           P.default_pump_rate, drive, pmap=pmap,
-                                          num_cpus=num_cpus)
+                                          num_cpus=num_cpus, keep_results=False)
         signals[tag] = np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1))
     return {"free_times": np.asarray(free_times), "field": float(field),
             "drive": float(drive), "rabi": float(rabi), "signals": signals}
@@ -1005,7 +1038,7 @@ def compute_spin_echo_2pi_comparison(echo_times: np.ndarray | None = None, field
         _, pl_signal, *_ = P.spin_echo_sweep(t_prepare, t_wait, echo_times, t_readout, model,
                                              state, exp_ops, field_vec, rabi,
                                              P.default_pump_rate, drive, pmap=pmap,
-                                             num_cpus=num_cpus)
+                                             num_cpus=num_cpus, keep_results=False)
         signals[tag] = np.real(pf.ramsey_contrast_signal(pl_signal, s0, s1))
     return {"echo_times": np.asarray(echo_times), "field": float(field),
             "drive": float(drive), "rabi": float(rabi), "signals": signals}
@@ -1028,7 +1061,8 @@ def compute_transition_rate_comparison(field: float = 150.0, n_points: int = 15,
     for k in k_indices:
         model = partial(model_fn, k_index=k)
         _, pl_signal, *_ = P.cw_odmr(10.0, sweep, model, state, exp_ops,
-                                     b=B0(field, 0.0, 0.0), pmap=pmap, num_cpus=num_cpus)
+                                     b=B0(field, 0.0, 0.0), pmap=pmap, num_cpus=num_cpus,
+                                     keep_results=False)
         spectra[f"K_S[{k}]"] = np.real(pl_signal)
     return {"mw_frequencies": sweep, "field": field, "spectra": spectra, "model": model_label}
 
@@ -1042,6 +1076,7 @@ def compute_pure_vs_prepared(field: float = 150.0, n_points: int = 15,
     spectra = {}
     for name, state in [("pure |0>", N1), ("prepared (GS eq.)", initial_state(False))]:
         _, pl_signal, *_ = P.cw_odmr(10.0, sweep, dynamics_no, state, exp_ops,
-                                     b=B0(field, 0.0, 0.0), pmap=pmap, num_cpus=num_cpus)
+                                     b=B0(field, 0.0, 0.0), pmap=pmap, num_cpus=num_cpus,
+                                     keep_results=False)
         spectra[name] = np.real(pl_signal)
     return {"mw_frequencies": sweep, "field": field, "spectra": spectra, "pulsed": False}

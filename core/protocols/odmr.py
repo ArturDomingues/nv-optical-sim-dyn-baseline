@@ -10,6 +10,7 @@ from tqdm.auto import tqdm
 
 from ..models import A_GS, B, D_ES, D_GS, MU_E
 from ._defaults import default_pump_rate, odmr_field, odmr_pump_factor, odmr_pump_rate, odmr_rabi
+from ._results import store_states
 from .maps import DEFAULT_MAP, resolve_map
 
 MAX_SWEEP_POINTS = 300  # hard cap on the dense sweep size
@@ -121,35 +122,47 @@ def cw_odmr_serial(
     return mw_frequencies, pl_signal, times, populations, results
 
 
-def _single_frequency_cw_odmr(w, model, duration, init_state, b, om_r, w_p):
+def _single_frequency_cw_odmr(w, model, duration, init_state, exp_ops, b, om_r, w_p,
+                              keep_results):
     _, result = model(
         duration, init_state, b=b, om_r=om_r, om=w,
         w_p=w_p / odmr_pump_factor, ti=0.0, mode="Laser-MW", progress_bar="OFF",
     )
-    return result
+    # Populations and PL are computed here so the (much larger) Result states need not
+    # cross the pickle boundary unless keep_results asks for them.
+    populations = np.array([qt.expect(op, result.states) for op in exp_ops])
+    pl = np.sum(populations[3] + populations[4] + populations[5])
+    times = result.times
+    payload = store_states(result, keep_results, f"cw_odmr_w{w:.6f}")
+    return pl, times, populations, payload
 
 
 def cw_odmr(
     duration, mw_frequencies, model, init_state, exp_ops,
     b=B, om_r=odmr_rabi, w_p=odmr_pump_rate, pmap: str = DEFAULT_MAP,
-    num_cpus: int | None = None,
+    num_cpus: int | None = None, keep_results: bool | str = True,
 ):
     """CW-ODMR over the frequency sweep.
 
     ``pmap`` names the QuTiP map backend (``serial_map``/``parallel_map``/``loky_pmap``/
     ``mpi_pmap``) — pick with the Tutorial 2 benchmark, section 2. ``num_cpus`` caps the
     worker count (``None`` = all cores); lower it if the sweep gets OOM-killed.
+    ``keep_results`` controls the last returned element (the states dominate the sweep's
+    memory footprint): ``True`` = full Results in RAM, ``False`` = ``None``, a directory
+    path = per-point ``.npy`` state files — see :mod:`core.protocols._results`.
     """
     run_single = partial(
         _single_frequency_cw_odmr, model=model, duration=duration,
-        init_state=init_state, b=b, om_r=om_r, w_p=w_p,
+        init_state=init_state, exp_ops=exp_ops, b=b, om_r=om_r, w_p=w_p,
+        keep_results=keep_results,
     )
-    results = list(resolve_map(pmap)(run_single, mw_frequencies, progress_bar="tqdm",
-                                     map_kw={"fail_fast": True,
-                                             "num_cpus": num_cpus}))  # type: ignore
-    populations = np.array([[qt.expect(op, res.states) for op in exp_ops] for res in results])
-    pl_signal = np.array([np.sum(pops[3] + pops[4] + pops[5]) for pops in populations])
-    times = results[0].times  # type: ignore
+    outs = list(resolve_map(pmap)(run_single, mw_frequencies, progress_bar="tqdm",
+                                  map_kw={"fail_fast": True,
+                                          "num_cpus": num_cpus}))  # type: ignore
+    pl_signal = np.array([item[0] for item in outs])
+    populations = np.array([item[2] for item in outs])
+    times = outs[0][1]
+    results = None if keep_results is False else [item[3] for item in outs]
     return mw_frequencies, pl_signal, times, populations, results
 
 
@@ -203,7 +216,7 @@ def pulsed_odmr_serial(
 
 
 def _single_frequency_pulsed_odmr(w, t_prepare, t_wait, t_readout, model, init_state, exp_ops,
-                                  b, om_r, w_p):
+                                  b, om_r, w_p, keep_results):
     state = init_state
     segment_results = np.array([])
     ti = 0.0
@@ -231,18 +244,22 @@ def _single_frequency_pulsed_odmr(w, t_prepare, t_wait, t_readout, model, init_s
     )
     pl_signal = np.sum(qt.expect(exp_ops[3] + exp_ops[4] + exp_ops[5], result.states))
     segment_times = np.concatenate([res.times for res in segment_results])
-    return (w, pl_signal, segment_times, populations, segment_results)
+    payload = store_states(segment_results, keep_results, f"pulsed_odmr_w{w:.6f}")
+    return (w, pl_signal, segment_times, populations, payload)
 
 
 def pulsed_odmr(
     t_prepare, t_wait, t_readout, mw_frequencies, model, init_state, exp_ops,
     b=B, om_r=odmr_rabi, w_p=odmr_pump_rate, pmap: str = DEFAULT_MAP,
-    num_cpus: int | None = None,
+    num_cpus: int | None = None, keep_results: bool | str = True,
 ):
-    """Pulsed ODMR over the frequency sweep (``pmap``/``num_cpus`` as in :func:`cw_odmr`)."""
+    """Pulsed ODMR over the frequency sweep (``pmap``/``num_cpus``/``keep_results`` as in
+    :func:`cw_odmr`; in directory-path mode a point's four segments are concatenated into
+    one ``(T, d, d)`` state stack aligned with its ``times``)."""
     run_single = partial(
         _single_frequency_pulsed_odmr, t_prepare=t_prepare, t_wait=t_wait, t_readout=t_readout,
         model=model, init_state=init_state, exp_ops=exp_ops, b=b, om_r=om_r, w_p=w_p,
+        keep_results=keep_results,
     )
     outs = resolve_map(pmap)(run_single, mw_frequencies, progress_bar="tqdm",
                              map_kw={"fail_fast": True,
@@ -253,7 +270,9 @@ def pulsed_odmr(
     n = len(outs)
     times = np.empty(n, dtype=object)
     populations = np.empty(n, dtype=object)
-    results = np.empty(n, dtype=object)
+    results = None if keep_results is False else np.empty(n, dtype=object)
     for i, item in enumerate(outs):  # type: ignore
-        times[i], populations[i], results[i] = item[2], item[3], item[4]
+        times[i], populations[i] = item[2], item[3]
+        if results is not None:
+            results[i] = item[4]
     return mw_frequencies, pl_signal, times, populations, results

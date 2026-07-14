@@ -27,6 +27,7 @@ import qutip as qt
 
 from ..models import B
 from ._defaults import default_drive, default_pump_rate, default_rabi, ramsey_pump_rate
+from ._results import store_states
 from .maps import DEFAULT_MAP, resolve_map
 
 
@@ -34,7 +35,7 @@ def ramsey(
     free_time: float, t_prepare: float, t_wait: float, t_readout: float,
     model: Callable, init_state: qt.Qobj, exp_ops: list,
     b: np.ndarray = B, om_r: float = default_rabi, w_p: float = default_pump_rate,
-    om: float = default_drive,
+    om: float = default_drive, keep_results: bool | str = True,
 ):
     """One Ramsey sequence at interrogation time ``free_time``.
 
@@ -60,6 +61,10 @@ def ramsey(
         Laser pump rate for preparation (readout uses the elevated ``ramsey_pump_rate``).
     om : float
         MW drive frequency (constant units; see the module docstring).
+    keep_results : bool | str
+        Retention mode for the segment Results: ``True`` = in RAM (default), ``False`` =
+        dropped (``results`` is ``None``), directory path = states saved to ``.npy`` and
+        the path returned instead — see :mod:`core.protocols._results`.
 
     Returns
     -------
@@ -107,13 +112,15 @@ def ramsey(
     )
     pl_signal = np.sum(qt.expect(exp_ops[3] + exp_ops[4] + exp_ops[5], result.states))
     times = np.concatenate([res.times for res in segment_results])
-    return free_time, pl_signal, times, populations, segment_results
+    payload = store_states(segment_results, keep_results, f"ramsey_t{free_time:.6f}")
+    return free_time, pl_signal, times, populations, payload
 
 
 def ramsey_sweep(t_prepare: float, t_wait: float, free_times: np.ndarray, t_readout: float,
                  model: Callable, init_state: qt.Qobj, exp_ops: list,
                  b: np.ndarray, om_r: float, w_p: float, om: float,
-                 pmap: str = DEFAULT_MAP, num_cpus: int | None = None):
+                 pmap: str = DEFAULT_MAP, num_cpus: int | None = None,
+                 keep_results: bool | str = True):
     """Ramsey over the interrogation-time sweep ``free_times``.
 
     ``pmap`` names the QuTiP map backend used for the sweep — one of ``serial_map``,
@@ -124,12 +131,17 @@ def ramsey_sweep(t_prepare: float, t_wait: float, free_times: np.ndarray, t_read
     per-point return values as :func:`ramsey`; the sweep returns stacked arrays
     ``(free_times, pl_signal, times, populations, results)`` where the last three are
     object arrays (per-point time grids are ragged across the dynamics t_bins switch).
+    ``keep_results`` controls the ``results`` element — the stored states dominate the
+    sweep's memory footprint, so pass ``False`` (drops them in the workers; ``results`` is
+    ``None``) or a directory path (spills per-point ``.npy`` state stacks) when the sweep
+    is large; see :mod:`core.protocols._results`.
     """
     if len(free_times) == 0:
         raise ValueError("free_times must not be empty")
     run_single = partial(
         ramsey, t_prepare=t_prepare, t_wait=t_wait, t_readout=t_readout,
         model=model, init_state=init_state, exp_ops=exp_ops, b=b, om_r=om_r, w_p=w_p, om=om,
+        keep_results=keep_results,
     )
     outs = resolve_map(pmap)(run_single, free_times, progress_bar="tqdm",
                              map_kw={"fail_fast": True,
@@ -142,9 +154,11 @@ def ramsey_sweep(t_prepare: float, t_wait: float, free_times: np.ndarray, t_read
     n = len(outs)
     times = np.empty(n, dtype=object)
     populations = np.empty(n, dtype=object)
-    results = np.empty(n, dtype=object)
+    results = None if keep_results is False else np.empty(n, dtype=object)
     for i, item in enumerate(outs):  # type: ignore
-        times[i], populations[i], results[i] = item[2], item[3], item[4]
+        times[i], populations[i] = item[2], item[3]
+        if results is not None:
+            results[i] = item[4]
     return free_times_out, pl_signal, times, populations, results
 
 
@@ -152,7 +166,7 @@ def spin_echo(
     echo_time: float, t_prepare: float, t_wait: float, t_readout: float,
     model: Callable, init_state: qt.Qobj, exp_ops: list,
     b: np.ndarray = B, om_r: float = default_rabi, w_p: float = default_pump_rate,
-    om: float = default_drive,
+    om: float = default_drive, keep_results: bool | str = True,
 ):
     """One Hahn spin-echo sequence with total free evolution ``echo_time``.
 
@@ -164,7 +178,8 @@ def spin_echo(
     Returns
     -------
     tuple
-        ``(echo_time, pl_signal, times, populations, results)``.
+        ``(echo_time, pl_signal, times, populations, results)``, with ``results`` subject
+        to ``keep_results`` as in :func:`ramsey`.
     """
     if echo_time < 0:
         raise ValueError(f"echo_time must be >= 0, got {echo_time}")
@@ -200,22 +215,26 @@ def spin_echo(
     )
     pl_signal = np.sum(qt.expect(exp_ops[3] + exp_ops[4] + exp_ops[5], result.states))
     times = np.concatenate([res.times for res in segment_results])
-    return echo_time, pl_signal, times, populations, segment_results
+    payload = store_states(segment_results, keep_results, f"spin_echo_t{echo_time:.6f}")
+    return echo_time, pl_signal, times, populations, payload
 
 
 def spin_echo_sweep(t_prepare: float, t_wait: float, echo_times: np.ndarray, t_readout: float,
                     model: Callable, init_state: qt.Qobj, exp_ops: list,
                     b: np.ndarray, om_r: float, w_p: float, om: float,
-                    pmap: str = DEFAULT_MAP, num_cpus: int | None = None):
+                    pmap: str = DEFAULT_MAP, num_cpus: int | None = None,
+                    keep_results: bool | str = True):
     """Spin echo over the echo-time sweep ``echo_times``.
 
-    Same conventions as :func:`ramsey_sweep`, including the ``pmap``/``num_cpus`` choices.
+    Same conventions as :func:`ramsey_sweep`, including the ``pmap``/``num_cpus``/
+    ``keep_results`` choices.
     """
     if len(echo_times) == 0:
         raise ValueError("echo_times must not be empty")
     run_single = partial(
         spin_echo, t_prepare=t_prepare, t_wait=t_wait, t_readout=t_readout,
         model=model, init_state=init_state, exp_ops=exp_ops, b=b, om_r=om_r, w_p=w_p, om=om,
+        keep_results=keep_results,
     )
     outs = resolve_map(pmap)(run_single, echo_times, progress_bar="tqdm",
                              map_kw={"fail_fast": True,
@@ -227,7 +246,9 @@ def spin_echo_sweep(t_prepare: float, t_wait: float, echo_times: np.ndarray, t_r
     n = len(outs)
     times = np.empty(n, dtype=object)
     populations = np.empty(n, dtype=object)
-    results = np.empty(n, dtype=object)
+    results = None if keep_results is False else np.empty(n, dtype=object)
     for i, item in enumerate(outs):  # type: ignore
-        times[i], populations[i], results[i] = item[2], item[3], item[4]
+        times[i], populations[i] = item[2], item[3]
+        if results is not None:
+            results[i] = item[4]
     return echo_out, pl_signal, times, populations, results
