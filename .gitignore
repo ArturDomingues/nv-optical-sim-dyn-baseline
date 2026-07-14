@@ -27,6 +27,7 @@ Tables/
 
 # Local knowledge base for the analysis code and papers — not part of the release
 wiki/
+# ClaudeCode garbage
 /.claude
 /.bash_profile
 /.bashrc
