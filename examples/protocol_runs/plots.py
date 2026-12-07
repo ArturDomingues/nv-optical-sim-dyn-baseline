@@ -440,22 +440,33 @@ def plot_odmr_snr_window_result(data: dict, window_us: float,
         return fig
     return save_both_themes(build, save_as) if save_as else build()
 
-
 def plot_odmr_2pi_comparison_result(data: dict,
-                                    save_as: str | None = "odmr_2pi_full_b100.png"):
-    """Current-convention vs 2pi-fixed full ODMR spectra (Tutorial 5 appendix).
+                                    save_as: str | None = "odmr_2pi_full_b100.png",
+                                    zoom_peak: str | float = "lower",
+                                    zoom_halfwidth: float | None = None):
+    """Current-convention vs 2pi-fixed ODMR spectra, full range + hyperfine zoom.
 
-    Two panels (CW | pulsed), each overlaying the normalized spectra of the shipped units
-    convention and the what-if 2pi-scaled static Hamiltonian
-    (:func:`compute_odmr_2pi_comparison`) on the **true MHz axis**, like the section-1
-    spectra. Dashed markers sit at the Zeeman resonances ``f± = D_GS ± MU_E*B`` and dotted
-    ones at their N-15 hyperfine satellites ``f± ± A_GS_par/2``. Dip positions are
-    convention-immune; only the widths (and hence the doublet visibility) differ — see
-    the README section "Units convention".
+    2x2 grid built from the same two data sets (CW, pulsed):
+
+    * top row    -- full spectra (CW | pulsed), as before; the zoomed window is shaded;
+    * bottom row -- zoom around one Zeeman resonance (CW | pulsed), where the N-15
+      hyperfine doublet ``f0 +- A_GS_par/2`` should show up. Sample points are drawn
+      as markers so you can see whether the MW scan step resolves the doublet.
+
+    Dashed markers sit at the Zeeman resonances ``f± = D_GS ± MU_E*B`` and dotted ones
+    at their hyperfine satellites ``f± ± A_GS_par/2``. All curves use the same
+    normalization in the top and bottom rows (max |y| of the full spectrum), so the zoom
+    is a true magnification of the top panel. The bottom row has its own y-range
+    (autoscaled to the window); the top row shares y between CW and pulsed.
+
+    Parameters
+    ----------
+    zoom_peak : ``"lower"`` (f-), ``"upper"`` (f+) or a frequency in MHz.
+    zoom_halfwidth : half-width of the zoom window in MHz (default ``3 * A_GS[0]``).
 
     Returns ``(fig, summary)``; ``summary["minima"]`` maps each curve to the absolute MHz
-    positions of its interior local minima, so doublet resolution is reported numerically
-    against ``summary["dips_expected"]``.
+    positions of its interior local minima, ``summary["minima_zoom"]`` restricts them to
+    the zoom window, and ``summary["zoom"]`` records the window actually used.
     """
     freqs = np.asarray(data["mw_frequencies"], dtype=float)
     field = float(data["field"])
@@ -469,40 +480,159 @@ def plot_odmr_2pi_comparison_result(data: dict,
         m = np.max(np.abs(y))
         return y / m if m > 0 else y
 
+    curves = {name: norm(y) for name, y in data["curves"].items()}
+
+    # ---- zoom window -------------------------------------------------------------
+    if isinstance(zoom_peak, str):
+        if zoom_peak not in ("lower", "upper"):
+            raise ValueError("zoom_peak must be 'lower', 'upper' or a frequency in MHz")
+        f0 = res[0] if zoom_peak == "lower" else res[1]
+        f0_label = r"f_-" if zoom_peak == "lower" else r"f_+"
+    else:
+        f0, f0_label = float(zoom_peak), r"f_0"
+    if not in_range(f0):
+        raise ValueError(f"zoom centre {f0:.1f} MHz is outside the scan range "
+                         f"[{freqs.min():.1f}, {freqs.max():.1f}] MHz")
+    hw = float(zoom_halfwidth) if zoom_halfwidth is not None else 3.0 * A_GS[0]
+    mask = (freqs >= f0 - hw) & (freqs <= f0 + hw)
+    if mask.sum() < 8:
+        warnings.warn(f"only {int(mask.sum())} scan points inside the zoom window "
+                      f"(+-{hw:.1f} MHz); the scan step is probably too coarse to resolve "
+                      f"the hyperfine doublet (splitting {A_GS[0]:.2f} MHz).")
+
+    # ---- summary -----------------------------------------------------------------
     minima = {}
     for name, y in data["curves"].items():
         yn = np.asarray(y, dtype=float)
         idx = [i for i in range(1, len(yn) - 1) if yn[i] < yn[i - 1] and yn[i] < yn[i + 1]]
         minima[name] = [float(freqs[i]) for i in idx]
     summary = {"minima": minima,
+               "minima_zoom": {k: [m for m in v if abs(m - f0) <= hw]
+                               for k, v in minima.items()},
                "dips_expected": sorted(x for x in res + satellites if in_range(x)),
+               "zoom": {"center": f0, "halfwidth": hw, "n_points": int(mask.sum())},
                "field": field, "rabi": data["rabi"]}
 
     def build():
-        fig, axes = plt.subplots(1, 2, figsize=(16, 5.5), sharey=True)
-        for ax, proto in zip(axes, ("cw", "pulsed")):
-            ax.plot(freqs, norm(data["curves"][f"{proto}_current"]), lw=2,
-                    color=pf.theme_tune("dodgerblue"), label="current convention")
-            ax.plot(freqs, norm(data["curves"][f"{proto}_2pi"]), lw=2, ls="--",
-                    color=pf.theme_tune("chocolate"), label=r"static $H \times 2\pi$ (what-if)")
-            for x in res:
-                if in_range(x):
-                    ax.axvline(x, ls="dashed", color="grey", lw=1.2, alpha=0.7)
-            for x in satellites:
-                if in_range(x):
-                    ax.axvline(x, ls="dotted", color="grey", lw=1.0)
-            ax.set_xlabel("Frequency (MHz)", fontsize=14)
-            ax.set_title(f"{proto.upper()} ODMR", fontsize=14)
-            ax.minorticks_on()
-            pf.place_legend(ax, fontsize=10)
-        axes[0].set_ylabel("PL (normalized)", fontsize=14)
+        fig, axes = plt.subplots(2, 2, figsize=(16, 10))
+        axes[0, 1].sharey(axes[0, 0])                 # full spectra share y; zooms do not
+        axes[0, 1].tick_params(labelleft=False)
+
+        for col, proto in enumerate(("cw", "pulsed")):
+            y_cur = curves[f"{proto}_current"]
+            y_2pi = curves[f"{proto}_2pi"]
+            for row in (0, 1):
+                ax = axes[row, col]
+                zoom = row == 1
+                kw = dict(lw=1.8, marker="o", ms=3) if zoom else dict(lw=2)
+                ax.plot(freqs, y_cur, color=pf.theme_tune("dodgerblue"),
+                        label="current convention", **kw)
+                ax.plot(freqs, y_2pi, ls="--", color=pf.theme_tune("chocolate"),
+                        label=r"static $H \times 2\pi$ (what-if)", **kw)
+
+                for x in res:
+                    if in_range(x) and (not zoom or abs(x - f0) <= hw):
+                        ax.axvline(x, ls="dashed", color="grey", lw=1.2, alpha=0.7)
+                for x in satellites:
+                    if in_range(x) and (not zoom or abs(x - f0) <= hw):
+                        ax.axvline(x, ls="dotted", color="grey", lw=1.0)
+
+                if not zoom:
+                    ax.axvspan(f0 - hw, f0 + hw, color="grey", alpha=0.15, lw=0)
+                    ax.set_title(f"{proto.upper()} ODMR", fontsize=14)
+                    pf.place_legend(ax, fontsize=10)
+                else:
+                    ax.set_xlim(f0 - hw, f0 + hw)
+                    yw = np.concatenate([y_cur[mask], y_2pi[mask]])
+                    if yw.size:
+                        lo, hi = float(yw.min()), float(yw.max())
+                        pad = 0.08 * (hi - lo) if hi > lo else 0.02
+                        ax.set_ylim(lo - pad, hi + 3 * pad)   # head-room for the label
+                    ax.annotate("", xy=(f0 - half_split, 0.88), xytext=(f0 + half_split, 0.88),
+                                xycoords=("data", "axes fraction"),
+                                textcoords=("data", "axes fraction"),
+                                arrowprops=dict(arrowstyle="<->", color="grey", lw=1.2))
+                    ax.text(f0, 0.90, rf"$A_\parallel$ = {A_GS[0]:.2f} MHz",
+                            transform=ax.get_xaxis_transform(), ha="center", va="bottom",
+                            fontsize=11)
+                    ax.set_title(rf"{proto.upper()} ODMR — zoom at ${f0_label}$ = {f0:.1f} MHz",
+                                 fontsize=14)
+
+                ax.set_xlabel("Frequency (MHz)", fontsize=14)
+                ax.minorticks_on()
+                if col == 0:
+                    ax.set_ylabel("PL (normalized)", fontsize=14)
+
         fig.suptitle(rf"Units convention vs hyperfine visibility — Doherty, "
                      rf"B={field:.0f} G, $\Omega_r$={data['rabi']:.2f} rad/$\mu$s "
                      rf"(dashed: $f_\pm$; dotted: $f_\pm \pm A_\parallel/2$)", fontsize=14)
-        fig.tight_layout(rect=(0, 0, 1, 0.92))
+        fig.tight_layout(rect=(0, 0, 1, 0.94))
         return fig
+
     fig = save_both_themes(build, save_as) if save_as else build()
     return fig, summary
+#def plot_odmr_2pi_comparison_result(data: dict,
+#                                    save_as: str | None = "odmr_2pi_full_b100.png"):
+#    """Current-convention vs 2pi-fixed full ODMR spectra (Tutorial 5 appendix).
+
+#    Two panels (CW | pulsed), each overlaying the normalized spectra of the shipped units
+#    convention and the what-if 2pi-scaled static Hamiltonian
+#    (:func:`compute_odmr_2pi_comparison`) on the **true MHz axis**, like the section-1
+#    spectra. Dashed markers sit at the Zeeman resonances ``f± = D_GS ± MU_E*B`` and dotted
+#    ones at their N-15 hyperfine satellites ``f± ± A_GS_par/2``. Dip positions are
+#    convention-immune; only the widths (and hence the doublet visibility) differ — see
+#    the README section "Units convention".
+
+#    Returns ``(fig, summary)``; ``summary["minima"]`` maps each curve to the absolute MHz
+#    positions of its interior local minima, so doublet resolution is reported numerically
+#    against ``summary["dips_expected"]``.
+#    """
+#    freqs = np.asarray(data["mw_frequencies"], dtype=float)
+#    field = float(data["field"])
+#    half_split = A_GS[0] / 2
+#    res = [P.D_GS - P.MU_E * field, P.D_GS + P.MU_E * field]
+#    satellites = [r + s for r in res for s in (-half_split, half_split)]
+#    in_range = lambda x: freqs.min() <= x <= freqs.max()  # noqa: E731
+
+#    def norm(y):
+#        y = np.asarray(y, dtype=float)
+#        m = np.max(np.abs(y))
+#        return y / m if m > 0 else y
+
+#    minima = {}
+#    for name, y in data["curves"].items():
+#        yn = np.asarray(y, dtype=float)
+#        idx = [i for i in range(1, len(yn) - 1) if yn[i] < yn[i - 1] and yn[i] < yn[i + 1]]
+#        minima[name] = [float(freqs[i]) for i in idx]
+#    summary = {"minima": minima,
+#               "dips_expected": sorted(x for x in res + satellites if in_range(x)),
+#               "field": field, "rabi": data["rabi"]}
+
+#    def build():
+#        fig, axes = plt.subplots(1, 2, figsize=(16, 5.5), sharey=True)
+#        for ax, proto in zip(axes, ("cw", "pulsed")):
+#            ax.plot(freqs, norm(data["curves"][f"{proto}_current"]), lw=2,
+#                    color=pf.theme_tune("dodgerblue"), label="current convention")
+#            ax.plot(freqs, norm(data["curves"][f"{proto}_2pi"]), lw=2, ls="--",
+#                    color=pf.theme_tune("chocolate"), label=r"static $H \times 2\pi$ (what-if)")
+#            for x in res:
+#                if in_range(x):
+#                    ax.axvline(x, ls="dashed", color="grey", lw=1.2, alpha=0.7)
+#            for x in satellites:
+#                if in_range(x):
+#                    ax.axvline(x, ls="dotted", color="grey", lw=1.0)
+#            ax.set_xlabel("Frequency (MHz)", fontsize=14)
+#            ax.set_title(f"{proto.upper()} ODMR", fontsize=14)
+#            ax.minorticks_on()
+#            pf.place_legend(ax, fontsize=10)
+#        axes[0].set_ylabel("PL (normalized)", fontsize=14)
+#        fig.suptitle(rf"Units convention vs hyperfine visibility — Doherty, "
+#                     rf"B={field:.0f} G, $\Omega_r$={data['rabi']:.2f} rad/$\mu$s "
+#                     rf"(dashed: $f_\pm$; dotted: $f_\pm \pm A_\parallel/2$)", fontsize=14)
+#        fig.tight_layout(rect=(0, 0, 1, 0.92))
+#        return fig
+#    fig = save_both_themes(build, save_as) if save_as else build()
+#    return fig, summary
 
 
 _2PI_STYLE = {"current": ("dodgerblue", "-", "current convention"),
